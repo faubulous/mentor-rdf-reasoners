@@ -132,6 +132,18 @@ describe('datatypesJoin', () => {
         expect(results[0].antecedents).toHaveLength(2);
     });
 
+    it('dt-eq: relates literals with the same lexical form and value but different datatypes', () => {
+        const index = makeIndex(
+            literalType(xsd('1', 'integer'), namedNode(XSD + 'integer')),
+            literalType(xsd('1', 'short'), namedNode(XSD + 'short')),
+        );
+        const results = [...datatypesJoin(index)];
+
+        expect(rulesOf(results)).toEqual(['dt-eq']);
+        expect((results[0].quad.subject as rdfjs.Literal).datatype.value).toBe(XSD + 'integer');
+        expect((results[0].quad.object as rdfjs.Literal).datatype.value).toBe(XSD + 'short');
+    });
+
     it('dt-diff: relates literals of the same kind with different values', () => {
         const index = makeIndex(
             literalType(xsd('1', 'integer'), namedNode(XSD + 'integer')),
@@ -143,7 +155,7 @@ describe('datatypesJoin', () => {
         expect(results[0].quad.predicate.value).toBe(OWL_DIFFERENT_FROM);
     });
 
-    it('does not compare literals of different kinds or with the same lexical form', () => {
+    it('does not compare literals of different kinds or a literal with itself', () => {
         const value = xsd('1', 'integer');
         const index = makeIndex(
             literalType(value, namedNode(XSD + 'integer')),

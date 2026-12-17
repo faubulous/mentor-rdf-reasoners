@@ -1,11 +1,42 @@
 import * as rdfjs from '@rdfjs/types';
+import { termToString } from 'rdf-string';
 
 /**
  * A multi-dimensional index over RDF quads for O(1) pattern lookups.
  * The index is used by the semi-naive fixpoint engine to perform joins
  * efficiently without scanning the full working store.
+ *
+ * Subjects and objects are keyed by {@link QuadIndex.getTermKey}, so that terms
+ * of different kinds with the same value stay apart. Predicates are IRIs and are
+ * keyed by themselves.
  */
 export class QuadIndex {
+    /**
+     * Returns the key under which the index stores a term: its `termToString` key
+     * from `rdf-string`. An IRI is keyed by itself, a blank node as `_:label`, a
+     * literal as `"value"^^datatype` or `"value"@language`.
+     *
+     * Keys of other terms than IRIs are cached per term object, because rules look
+     * up the same terms many times and rebuilding the key strings is costly.
+     * @param term The term.
+     * @returns The key of the term.
+     */
+    static getTermKey(term: rdfjs.Term): string {
+        if (term.termType === 'NamedNode') {
+            return term.value;
+        }
+
+        let key = _termKeys.get(term);
+
+        if (key === undefined) {
+            key = termToString(term);
+
+            _termKeys.set(term, key);
+        }
+
+        return key;
+    }
+
     /**
      * Maps: predicate → subject → objects
      */
@@ -22,12 +53,12 @@ export class QuadIndex {
     readonly bySP = new Map<string, Map<string, Set<rdfjs.Quad_Object>>>();
 
     /**
-     * Maps: object (URI/bnode) → predicate → subjects
+     * Maps: object → predicate → subjects
      */
     readonly byOP = new Map<string, Map<string, Set<rdfjs.Quad_Subject>>>();
 
     /**
-     * Maps: subject value → subject term (for term recovery in pairs())
+     * Maps: subject key → subject term (for term recovery in pairs())
      */
     private readonly byST = new Map<string, rdfjs.Quad_Subject>();
 
@@ -37,16 +68,16 @@ export class QuadIndex {
      * @returns `true` if the quad was added, `false` if it was already present.
      */
     add(quad: rdfjs.Quad): boolean {
-        const s = quad.subject.value;
+        const s = QuadIndex.getTermKey(quad.subject);
         const p = quad.predicate.value;
         const o = quad.object;
-        const ov = o.value;
+        const ov = QuadIndex.getTermKey(o);
 
         this._setSubjectTermIfMissing(s, quad.subject);
 
         const objectsByPredicateAndSubject = this._getNestedSet(this.byPS, p, s);
 
-        if (this._hasObject(objectsByPredicateAndSubject, o)) {
+        if (this._containsTerm(objectsByPredicateAndSubject, o)) {
             return false;
         } else {
             objectsByPredicateAndSubject.add(o);
@@ -62,41 +93,57 @@ export class QuadIndex {
     /**
      * Look up all objects for a given predicate + subject.
      * @param predicate The predicate to look up.
-     * @param subject The subject to look up.
+     * @param subjectKey The key of the subject.
      * @returns A read-only set of objects.
      */
-    getObjects(predicate: string, subject: string): ReadonlySet<rdfjs.Quad_Object> {
-        return this.byPS.get(predicate)?.get(subject) ?? _empty;
+    getObjects(predicate: string, subjectKey: string): ReadonlySet<rdfjs.Quad_Object> {
+        return this.byPS.get(predicate)?.get(subjectKey) ?? _empty;
     }
 
     /**
-     * Look up all subjects for a given predicate + object value.
+     * Look up all subjects for a given predicate + object.
      * @param predicate The predicate to look up.
-     * @param objectValue The object value to look up.
+     * @param objectKey The key of the object.
      * @returns A read-only set of subjects.
      */
-    getSubjects(predicate: string, objectValue: string): ReadonlySet<rdfjs.Quad_Subject> {
-        return this.byPO.get(predicate)?.get(objectValue) ?? _emptySubjects;
+    getSubjects(predicate: string, objectKey: string): ReadonlySet<rdfjs.Quad_Subject> {
+        return this.byPO.get(predicate)?.get(objectKey) ?? _emptySubjects;
     }
 
     /**
      * Look up all objects a subject has for a given predicate.
-     * @param subject The subject to look up.
+     * @param subjectKey The key of the subject.
      * @param predicate The predicate to look up.
      * @returns A read-only set of objects.
      */
-    getObjectsForSubject(subject: string, predicate: string): ReadonlySet<rdfjs.Quad_Object> {
-        return this.bySP.get(subject)?.get(predicate) ?? _empty;
+    getObjectsForSubject(subjectKey: string, predicate: string): ReadonlySet<rdfjs.Quad_Object> {
+        return this.bySP.get(subjectKey)?.get(predicate) ?? _empty;
     }
 
     /**
      * Look up all subjects that have a given object for a given predicate.
-     * @param objectValue The object value to look up.
+     * @param objectKey The key of the object.
      * @param predicate The predicate to look up.
      * @returns A read-only set of subjects.
      */
-    getSubjectsForObject(objectValue: string, predicate: string): ReadonlySet<rdfjs.Quad_Subject> {
-        return this.byOP.get(objectValue)?.get(predicate) ?? _emptySubjects;
+    getSubjectsForObject(objectKey: string, predicate: string): ReadonlySet<rdfjs.Quad_Subject> {
+        return this.byOP.get(objectKey)?.get(predicate) ?? _emptySubjects;
+    }
+
+    /**
+     * Look up the subject term for a subject key, such as a key of {@link byPS}.
+     * @param subjectKey The key of a subject in the index.
+     * @returns The subject term.
+     * @throws Error if no quad in the index has this subject.
+     */
+    getSubjectTerm(subjectKey: string): rdfjs.Quad_Subject {
+        const term = this.byST.get(subjectKey);
+
+        if (term === undefined) {
+            throw new Error(`No subject with the key ${subjectKey} in the index.`);
+        }
+
+        return term;
     }
 
     /**
@@ -111,8 +158,8 @@ export class QuadIndex {
             return;
         }
 
-        for (const [subjectValue, objects] of subjects) {
-            const subjectTerm = this.byST.get(subjectValue)!;
+        for (const [subjectKey, objects] of subjects) {
+            const subjectTerm = this.getSubjectTerm(subjectKey);
 
             for (const o of objects) {
                 yield [subjectTerm, o];
@@ -121,29 +168,21 @@ export class QuadIndex {
     }
 
     /**
-     * Check if the index contains a triple with this predicate, subject, and object value.
+     * Check if the index contains a triple with this predicate, subject, and object.
      * @param predicate The predicate to look up.
-     * @param subject The subject to look up.
-     * @param objectValue The object value to look up.
+     * @param subjectKey The key of the subject.
+     * @param objectKey The key of the object.
      * @returns `true` if the triple is present, `false` otherwise.
      */
-    has(predicate: string, subject: string, objectValue: string): boolean {
-        const objects = this.byPS.get(predicate)?.get(subject);
+    has(predicate: string, subjectKey: string, objectKey: string): boolean {
+        const objects = this.byPS.get(predicate)?.get(subjectKey);
 
         if (!objects) {
             return false;
         }
 
         for (const o of objects) {
-            if (o.value === objectValue) return true;
-        }
-
-        return false;
-    }
-
-    private _hasObject(set: Set<rdfjs.Quad_Object>, obj: rdfjs.Quad_Object): boolean {
-        for (const o of set) {
-            if (o.value === obj.value && o.termType === obj.termType) {
+            if (QuadIndex.getTermKey(o) === objectKey) {
                 return true;
             }
         }
@@ -151,9 +190,25 @@ export class QuadIndex {
         return false;
     }
 
-    private _setSubjectTermIfMissing(subjectValue: string, subject: rdfjs.Quad_Subject): void {
-        if (!this.byST.has(subjectValue)) {
-            this.byST.set(subjectValue, subject);
+    /**
+     * Check whether a set of objects contains a term equal to the given one.
+     * @param objects The objects to search.
+     * @param term The term to look for.
+     * @returns `true` if the set contains an equal term.
+     */
+    private _containsTerm(objects: ReadonlySet<rdfjs.Quad_Object>, term: rdfjs.Quad_Object): boolean {
+        for (const o of objects) {
+            if (o.equals(term)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private _setSubjectTermIfMissing(subjectKey: string, subject: rdfjs.Quad_Subject): void {
+        if (!this.byST.has(subjectKey)) {
+            this.byST.set(subjectKey, subject);
         }
     }
 
@@ -181,6 +236,11 @@ export class QuadIndex {
         return created;
     }
 }
+
+/**
+ * Caches the keys of terms other than IRIs, see {@link QuadIndex.getTermKey}.
+ */
+const _termKeys = new WeakMap<rdfjs.Term, string>();
 
 /**
  * A read-only empty set of objects, used as a default return 

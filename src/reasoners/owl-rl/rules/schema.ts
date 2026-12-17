@@ -42,7 +42,7 @@ export function* schemaSingleQuad(quad: rdfjs.Quad, index: QuadIndex): Iterable<
     const predicateIri = predicate.value;
 
     // scm-cls: every owl:Class gets reflexive subClassOf/equivalentClass + bounds
-    if (predicateIri === RDF.type && object.value === OWL.Class) {
+    if (predicateIri === RDF.type && QuadIndex.getTermKey(object) === OWL.Class) {
         yield infer(makeTriple(subject, rdfs.subClassOf, subject as rdfjs.Quad_Object), 'scm-cls', quad);
         yield infer(makeTriple(subject, owl.equivalentClass, subject as rdfjs.Quad_Object), 'scm-cls', quad);
         yield infer(makeTriple(subject, rdfs.subClassOf, owl.Thing), 'scm-cls', quad);
@@ -50,13 +50,13 @@ export function* schemaSingleQuad(quad: rdfjs.Quad, index: QuadIndex): Iterable<
     }
 
     // scm-op: every owl:ObjectProperty gets reflexive subPropertyOf/equivalentProperty
-    if (predicateIri === RDF.type && object.value === OWL.ObjectProperty) {
+    if (predicateIri === RDF.type && QuadIndex.getTermKey(object) === OWL.ObjectProperty) {
         yield infer(makeTriple(subject, rdfs.subPropertyOf, subject as rdfjs.Quad_Object), 'scm-op', quad);
         yield infer(makeTriple(subject, owl.equivalentProperty, subject as rdfjs.Quad_Object), 'scm-op', quad);
     }
 
     // scm-dp: every owl:DatatypeProperty gets reflexive subPropertyOf/equivalentProperty
-    if (predicateIri === RDF.type && object.value === OWL.DatatypeProperty) {
+    if (predicateIri === RDF.type && QuadIndex.getTermKey(object) === OWL.DatatypeProperty) {
         yield infer(makeTriple(subject, rdfs.subPropertyOf, subject as rdfjs.Quad_Object), 'scm-dp', quad);
         yield infer(makeTriple(subject, owl.equivalentProperty, subject as rdfjs.Quad_Object), 'scm-dp', quad);
     }
@@ -75,14 +75,14 @@ export function* schemaSingleQuad(quad: rdfjs.Quad, index: QuadIndex): Iterable<
 
     // scm-int: intersectionOf → each component is a superclass
     if (predicateIri === OWL.intersectionOf) {
-        for (const member of walkRdfList(object.value, index)) {
+        for (const member of walkRdfList(QuadIndex.getTermKey(object), index)) {
             yield infer(makeTriple(subject, rdfs.subClassOf, member), 'scm-int', quad);
         }
     }
 
     // scm-uni: unionOf → each component is a subclass
     if (predicateIri === OWL.unionOf) {
-        for (const member of walkRdfList(object.value, index)) {
+        for (const member of walkRdfList(QuadIndex.getTermKey(object), index)) {
             yield infer(makeTriple(member as rdfjs.Quad_Subject, rdfs.subClassOf, subject as rdfjs.Quad_Object), 'scm-uni', quad);
         }
     }
@@ -110,14 +110,14 @@ export function* schemaSingleQuad(quad: rdfjs.Quad, index: QuadIndex): Iterable<
  */
 export function* schemaJoin(index: QuadIndex): Iterable<InferenceResult> {
     // scm-sco: c1 subClassOf c2, c2 subClassOf c3 → c1 subClassOf c3
-    for (const [class1Iri, superClasses] of index.byPS.get(RDFS.subClassOf) ?? []) {
+    for (const [class1Key, superClasses] of index.byPS.get(RDFS.subClassOf) ?? []) {
         for (const class2 of superClasses) {
-            for (const class3 of index.getObjects(RDFS.subClassOf, class2.value)) {
-                if (class3.value !== class1Iri) {
+            for (const class3 of index.getObjects(RDFS.subClassOf, QuadIndex.getTermKey(class2))) {
+                if (QuadIndex.getTermKey(class3) !== class1Key) {
                     yield infer(
-                        makeTriple(namedNode(class1Iri), rdfs.subClassOf, class3),
+                        makeTriple(index.getSubjectTerm(class1Key), rdfs.subClassOf, class3),
                         'scm-sco',
-                        makeTriple(namedNode(class1Iri), rdfs.subClassOf, class2),
+                        makeTriple(index.getSubjectTerm(class1Key), rdfs.subClassOf, class2),
                         makeTriple(class2 as rdfjs.Quad_Subject, rdfs.subClassOf, class3),
                     );
                 }
@@ -126,11 +126,11 @@ export function* schemaJoin(index: QuadIndex): Iterable<InferenceResult> {
     }
 
     // scm-eqc2: c1 subClassOf c2 AND c2 subClassOf c1 → c1 equivalentClass c2
-    for (const [class1Iri, superClasses] of index.byPS.get(RDFS.subClassOf) ?? []) {
-        const class1Term = namedNode(class1Iri);
+    for (const [class1Key, superClasses] of index.byPS.get(RDFS.subClassOf) ?? []) {
+        const class1Term = index.getSubjectTerm(class1Key);
 
         for (const class2 of superClasses) {
-            if (index.has(RDFS.subClassOf, class2.value, class1Iri)) {
+            if (index.has(RDFS.subClassOf, QuadIndex.getTermKey(class2), class1Key)) {
                 yield infer(
                     makeTriple(class1Term, owl.equivalentClass, class2),
                     'scm-eqc2',
@@ -142,14 +142,14 @@ export function* schemaJoin(index: QuadIndex): Iterable<InferenceResult> {
     }
 
     // scm-spo: p1 subPropertyOf p2, p2 subPropertyOf p3 → p1 subPropertyOf p3
-    for (const [property1Iri, superProperties] of index.byPS.get(RDFS.subPropertyOf) ?? []) {
+    for (const [property1Key, superProperties] of index.byPS.get(RDFS.subPropertyOf) ?? []) {
         for (const property2 of superProperties) {
-            for (const property3 of index.getObjects(RDFS.subPropertyOf, property2.value)) {
-                if (property3.value !== property1Iri) {
+            for (const property3 of index.getObjects(RDFS.subPropertyOf, QuadIndex.getTermKey(property2))) {
+                if (QuadIndex.getTermKey(property3) !== property1Key) {
                     yield infer(
-                        makeTriple(namedNode(property1Iri), rdfs.subPropertyOf, property3),
+                        makeTriple(index.getSubjectTerm(property1Key), rdfs.subPropertyOf, property3),
                         'scm-spo',
-                        makeTriple(namedNode(property1Iri), rdfs.subPropertyOf, property2),
+                        makeTriple(index.getSubjectTerm(property1Key), rdfs.subPropertyOf, property2),
                         makeTriple(property2 as rdfjs.Quad_Subject, rdfs.subPropertyOf, property3),
                     );
                 }
@@ -158,11 +158,11 @@ export function* schemaJoin(index: QuadIndex): Iterable<InferenceResult> {
     }
 
     // scm-eqp2: p1 subPropertyOf p2, p2 subPropertyOf p1 → p1 equivalentProperty p2
-    for (const [property1Iri, superProperties] of index.byPS.get(RDFS.subPropertyOf) ?? []) {
-        const property1Term = namedNode(property1Iri);
+    for (const [property1Key, superProperties] of index.byPS.get(RDFS.subPropertyOf) ?? []) {
+        const property1Term = index.getSubjectTerm(property1Key);
 
         for (const property2 of superProperties) {
-            if (index.has(RDFS.subPropertyOf, property2.value, property1Iri)) {
+            if (index.has(RDFS.subPropertyOf, QuadIndex.getTermKey(property2), property1Key)) {
                 yield infer(
                     makeTriple(property1Term, owl.equivalentProperty, property2),
                     'scm-eqp2',
@@ -174,11 +174,11 @@ export function* schemaJoin(index: QuadIndex): Iterable<InferenceResult> {
     }
 
     // scm-dom1: p domain c1, c1 subClassOf c2 → p domain c2
-    for (const [propertyIri, domainClasses] of index.byPS.get(RDFS.domain) ?? []) {
-        const propertyTerm = namedNode(propertyIri);
+    for (const [propertyKey, domainClasses] of index.byPS.get(RDFS.domain) ?? []) {
+        const propertyTerm = index.getSubjectTerm(propertyKey);
 
         for (const class1 of domainClasses) {
-            for (const class2 of index.getObjects(RDFS.subClassOf, class1.value)) {
+            for (const class2 of index.getObjects(RDFS.subClassOf, QuadIndex.getTermKey(class1))) {
                 yield infer(
                     makeTriple(propertyTerm, rdfs.domain, class2),
                     'scm-dom1',
@@ -190,25 +190,25 @@ export function* schemaJoin(index: QuadIndex): Iterable<InferenceResult> {
     }
 
     // scm-dom2: p2 domain c, p1 subPropertyOf p2 → p1 domain c
-    for (const [property2Iri, domainClasses] of index.byPS.get(RDFS.domain) ?? []) {
+    for (const [property2Key, domainClasses] of index.byPS.get(RDFS.domain) ?? []) {
         for (const domainClass of domainClasses) {
-            for (const property1 of index.getSubjects(RDFS.subPropertyOf, property2Iri)) {
+            for (const property1 of index.getSubjects(RDFS.subPropertyOf, property2Key)) {
                 yield infer(
                     makeTriple(property1 as rdfjs.Quad_Subject, rdfs.domain, domainClass),
                     'scm-dom2',
-                    makeTriple(namedNode(property2Iri), rdfs.domain, domainClass),
-                    makeTriple(property1 as rdfjs.Quad_Subject, rdfs.subPropertyOf, namedNode(property2Iri)),
+                    makeTriple(index.getSubjectTerm(property2Key), rdfs.domain, domainClass),
+                    makeTriple(property1 as rdfjs.Quad_Subject, rdfs.subPropertyOf, index.getSubjectTerm(property2Key)),
                 );
             }
         }
     }
 
     // scm-rng1: p range c1, c1 subClassOf c2 → p range c2
-    for (const [propertyIri, rangeClasses] of index.byPS.get(RDFS.range) ?? []) {
-        const propertyTerm = namedNode(propertyIri);
+    for (const [propertyKey, rangeClasses] of index.byPS.get(RDFS.range) ?? []) {
+        const propertyTerm = index.getSubjectTerm(propertyKey);
 
         for (const class1 of rangeClasses) {
-            for (const class2 of index.getObjects(RDFS.subClassOf, class1.value)) {
+            for (const class2 of index.getObjects(RDFS.subClassOf, QuadIndex.getTermKey(class1))) {
                 yield infer(
                     makeTriple(propertyTerm, rdfs.range, class2),
                     'scm-rng1',
@@ -220,33 +220,33 @@ export function* schemaJoin(index: QuadIndex): Iterable<InferenceResult> {
     }
 
     // scm-rng2: p2 range c, p1 subPropertyOf p2 → p1 range c
-    for (const [property2Iri, rangeClasses] of index.byPS.get(RDFS.range) ?? []) {
+    for (const [property2Key, rangeClasses] of index.byPS.get(RDFS.range) ?? []) {
         for (const rangeClass of rangeClasses) {
-            for (const property1 of index.getSubjects(RDFS.subPropertyOf, property2Iri)) {
+            for (const property1 of index.getSubjects(RDFS.subPropertyOf, property2Key)) {
                 yield infer(
                     makeTriple(property1 as rdfjs.Quad_Subject, rdfs.range, rangeClass),
                     'scm-rng2',
-                    makeTriple(namedNode(property2Iri), rdfs.range, rangeClass),
-                    makeTriple(property1 as rdfjs.Quad_Subject, rdfs.subPropertyOf, namedNode(property2Iri)),
+                    makeTriple(index.getSubjectTerm(property2Key), rdfs.range, rangeClass),
+                    makeTriple(property1 as rdfjs.Quad_Subject, rdfs.subPropertyOf, index.getSubjectTerm(property2Key)),
                 );
             }
         }
     }
 
     // scm-hv: c1 hasValue v on p1, c2 hasValue v on p2, p1 subPropertyOf p2 → c1 subClassOf c2
-    for (const [class1Iri, values1] of index.byPS.get(OWL.hasValue) ?? []) {
-        const class1Term = namedNode(class1Iri);
-        const properties1 = index.getObjects(OWL.onProperty, class1Iri);
+    for (const [class1Key, values1] of index.byPS.get(OWL.hasValue) ?? []) {
+        const class1Term = index.getSubjectTerm(class1Key);
+        const properties1 = index.getObjects(OWL.onProperty, class1Key);
 
         for (const value1 of values1) {
-            for (const class2 of index.getSubjects(OWL.hasValue, value1.value)) {
-                if (class2.value === class1Iri) continue;
+            for (const class2 of index.getSubjects(OWL.hasValue, QuadIndex.getTermKey(value1))) {
+                if (QuadIndex.getTermKey(class2) === class1Key) continue;
 
-                const properties2 = index.getObjects(OWL.onProperty, class2.value);
+                const properties2 = index.getObjects(OWL.onProperty, QuadIndex.getTermKey(class2));
 
                 for (const property1 of properties1) {
                     for (const property2 of properties2) {
-                        if (index.has(RDFS.subPropertyOf, property1.value, property2.value)) {
+                        if (index.has(RDFS.subPropertyOf, QuadIndex.getTermKey(property1), QuadIndex.getTermKey(property2))) {
                             yield infer(
                                 makeTriple(class1Term, rdfs.subClassOf, class2 as rdfjs.Quad_Object),
                                 'scm-hv',
@@ -265,20 +265,20 @@ export function* schemaJoin(index: QuadIndex): Iterable<InferenceResult> {
 
     // scm-svf1: c1 someValuesFrom d1 on p, c2 someValuesFrom d2 on p, d1 subClassOf d2 → c1 subClassOf c2
     // scm-svf2: c1 someValuesFrom d on p1, c2 someValuesFrom d on p2, p1 subPropertyOf p2 → c1 subClassOf c2
-    for (const [class1Iri, fillers1] of index.byPS.get(OWL.someValuesFrom) ?? []) {
-        const class1Term = namedNode(class1Iri);
-        const properties1 = index.getObjects(OWL.onProperty, class1Iri);
+    for (const [class1Key, fillers1] of index.byPS.get(OWL.someValuesFrom) ?? []) {
+        const class1Term = index.getSubjectTerm(class1Key);
+        const properties1 = index.getObjects(OWL.onProperty, class1Key);
 
         for (const filler1 of fillers1) {
             // scm-svf1: same property, filler1 subClassOf filler2
-            for (const class2 of index.getSubjects(OWL.someValuesFrom, filler1.value)) {
-                if (class2.value === class1Iri) continue;
+            for (const class2 of index.getSubjects(OWL.someValuesFrom, QuadIndex.getTermKey(filler1))) {
+                if (QuadIndex.getTermKey(class2) === class1Key) continue;
 
-                const properties2 = index.getObjects(OWL.onProperty, class2.value);
+                const properties2 = index.getObjects(OWL.onProperty, QuadIndex.getTermKey(class2));
 
                 for (const property1 of properties1) {
                     for (const property2 of properties2) {
-                        if (property1.value === property2.value) {
+                        if (property1.equals(property2)) {
                             yield infer(
                                 makeTriple(class1Term, rdfs.subClassOf, class2 as rdfjs.Quad_Object),
                                 'scm-svf1',
@@ -293,14 +293,14 @@ export function* schemaJoin(index: QuadIndex): Iterable<InferenceResult> {
             }
 
             // scm-svf2: same filler, property1 subPropertyOf property2
-            for (const class2 of index.getSubjects(OWL.someValuesFrom, filler1.value)) {
-                if (class2.value === class1Iri) continue;
+            for (const class2 of index.getSubjects(OWL.someValuesFrom, QuadIndex.getTermKey(filler1))) {
+                if (QuadIndex.getTermKey(class2) === class1Key) continue;
 
-                const properties2 = index.getObjects(OWL.onProperty, class2.value);
+                const properties2 = index.getObjects(OWL.onProperty, QuadIndex.getTermKey(class2));
 
                 for (const property1 of properties1) {
                     for (const property2 of properties2) {
-                        if (index.has(RDFS.subPropertyOf, property1.value, property2.value)) {
+                        if (index.has(RDFS.subPropertyOf, QuadIndex.getTermKey(property1), QuadIndex.getTermKey(property2))) {
                             yield infer(
                                 makeTriple(class1Term, rdfs.subClassOf, class2 as rdfjs.Quad_Object),
                                 'scm-svf2',
@@ -319,21 +319,21 @@ export function* schemaJoin(index: QuadIndex): Iterable<InferenceResult> {
 
     // scm-avf1: c1 allValuesFrom d1 on p, c2 allValuesFrom d2 on p, d1 subClassOf d2 → c1 subClassOf c2
     // scm-avf2: c1 allValuesFrom d on p1, c2 allValuesFrom d on p2, p1 subPropertyOf p2 → c2 subClassOf c1 (contravariant)
-    for (const [class1Iri, fillers1] of index.byPS.get(OWL.allValuesFrom) ?? []) {
-        const class1Term = namedNode(class1Iri);
-        const properties1 = index.getObjects(OWL.onProperty, class1Iri);
+    for (const [class1Key, fillers1] of index.byPS.get(OWL.allValuesFrom) ?? []) {
+        const class1Term = index.getSubjectTerm(class1Key);
+        const properties1 = index.getObjects(OWL.onProperty, class1Key);
 
         for (const filler1 of fillers1) {
             // scm-avf1: filler1 subClassOf filler2, same property → c1 subClassOf c2
-            for (const filler2 of index.getObjects(RDFS.subClassOf, filler1.value)) {
-                for (const class2 of index.getSubjects(OWL.allValuesFrom, filler2.value)) {
-                    if (class2.value === class1Iri) continue;
+            for (const filler2 of index.getObjects(RDFS.subClassOf, QuadIndex.getTermKey(filler1))) {
+                for (const class2 of index.getSubjects(OWL.allValuesFrom, QuadIndex.getTermKey(filler2))) {
+                    if (QuadIndex.getTermKey(class2) === class1Key) continue;
 
-                    const properties2 = index.getObjects(OWL.onProperty, class2.value);
+                    const properties2 = index.getObjects(OWL.onProperty, QuadIndex.getTermKey(class2));
 
                     for (const property1 of properties1) {
                         for (const property2 of properties2) {
-                            if (property1.value === property2.value) {
+                            if (property1.equals(property2)) {
                                 yield infer(
                                     makeTriple(class1Term, rdfs.subClassOf, class2 as rdfjs.Quad_Object),
                                     'scm-avf1',
@@ -350,14 +350,14 @@ export function* schemaJoin(index: QuadIndex): Iterable<InferenceResult> {
             }
 
             // scm-avf2: same filler, p1 subPropertyOf p2 → c2 subClassOf c1 (contravariant)
-            for (const class2 of index.getSubjects(OWL.allValuesFrom, filler1.value)) {
-                if (class2.value === class1Iri) continue;
+            for (const class2 of index.getSubjects(OWL.allValuesFrom, QuadIndex.getTermKey(filler1))) {
+                if (QuadIndex.getTermKey(class2) === class1Key) continue;
 
-                const properties2 = index.getObjects(OWL.onProperty, class2.value);
+                const properties2 = index.getObjects(OWL.onProperty, QuadIndex.getTermKey(class2));
 
                 for (const property1 of properties1) {
                     for (const property2 of properties2) {
-                        if (index.has(RDFS.subPropertyOf, property1.value, property2.value)) {
+                        if (index.has(RDFS.subPropertyOf, QuadIndex.getTermKey(property1), QuadIndex.getTermKey(property2))) {
                             yield infer(
                                 makeTriple(class2 as rdfjs.Quad_Subject, rdfs.subClassOf, class1Term),
                                 'scm-avf2',
@@ -375,19 +375,19 @@ export function* schemaJoin(index: QuadIndex): Iterable<InferenceResult> {
     }
 }
 
-function walkRdfList(listHeadIri: string, index: QuadIndex): rdfjs.Quad_Object[] {
-    const firstNodes = index.getObjects(RDF.first, listHeadIri);
+function walkRdfList(listHeadKey: string, index: QuadIndex): rdfjs.Quad_Object[] {
+    const firstNodes = index.getObjects(RDF.first, listHeadKey);
 
     if (firstNodes.size === 0) return [];
 
     const [first] = firstNodes;
-    const restNodes = index.getObjects(RDF.rest, listHeadIri);
+    const restNodes = index.getObjects(RDF.rest, listHeadKey);
 
     if (restNodes.size === 0) return [first];
 
     const [rest] = restNodes;
 
-    if (rest.value === RDF.nil) return [first];
+    if (QuadIndex.getTermKey(rest) === RDF.nil) return [first];
 
-    return [first, ...walkRdfList(rest.value, index)];
+    return [first, ...walkRdfList(QuadIndex.getTermKey(rest), index)];
 }

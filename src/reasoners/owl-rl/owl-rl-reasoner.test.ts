@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { RdfStore } from 'rdf-stores';
 import DataFactory from '@rdfjs/data-model';
 import * as rdfjs from '@rdfjs/types';
-const { namedNode, quad, literal } = DataFactory;
+const { namedNode, quad, literal, blankNode } = DataFactory;
 import { OwlRlReasoner } from '../index.js';
 import { ReasonerBase } from '../reasoner-base.js';
 import { QuadIndex } from '../quad-index.js';
@@ -150,6 +150,47 @@ describe('OwlRlReasoner', () => {
             expect(hasLiteralStatement(inferred, rdfType)).toBe(false);
             expect(hasLiteralStatement(inferred, differentFrom)).toBe(false);
         });
+    });
+});
+
+describe('OwlRlReasoner with distinct terms of the same value', () => {
+    const owlSameAs = 'http://www.w3.org/2002/07/owl#sameAs';
+
+    it('does not report a literal as inconsistent because another literal has the same lexical form', () => {
+        const store = makeStore(
+            quad(namedNode('urn:a'), namedNode('urn:p'), literal('1', namedNode('http://www.w3.org/2001/XMLSchema#integer')), sourceGraph),
+            quad(namedNode('urn:b'), namedNode('urn:q'), literal('1'), sourceGraph),
+        );
+
+        expect(new OwlRlReasoner().getReportForAllQuads(store, [sourceGraph]).consistent).toBe(true);
+    });
+
+    it('does not relate a literal to the resource whose IRI is its lexical form', () => {
+        const store = makeStore(
+            quad(namedNode('urn:a'), namedNode('urn:p'), literal('urn:C'), sourceGraph),
+            quad(namedNode('urn:C'), namedNode(owlSameAs), namedNode('urn:D'), sourceGraph),
+        );
+        const inferred = [...new OwlRlReasoner().infer(store, [sourceGraph])];
+
+        const relatesLiteral = inferred.some(q =>
+            q.predicate.value === owlSameAs &&
+            (q.subject.termType === 'Literal') !== (q.object.termType === 'Literal'),
+        );
+
+        expect(relatesLiteral).toBe(false);
+    });
+
+    it('keeps blank nodes as blank nodes in inferred statements', () => {
+        const store = makeStore(
+            quad(blankNode('x'), namedNode(owlSameAs), namedNode('urn:a'), sourceGraph),
+            quad(namedNode('urn:a'), namedNode(owlSameAs), namedNode('urn:b'), sourceGraph),
+        );
+        const inferred = [...new OwlRlReasoner().infer(store, [sourceGraph])];
+
+        const terms = inferred.flatMap(q => [q.subject, q.object]).filter(term => term.value === 'x');
+
+        expect(terms.length).toBeGreaterThan(0);
+        expect(terms.every(term => term.termType === 'BlankNode')).toBe(true);
     });
 });
 

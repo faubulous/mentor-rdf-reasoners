@@ -48,20 +48,20 @@ export function* classAxioms(): Iterable<rdfjs.Quad> {
 export function* classSingleQuad(quad: rdfjs.Quad, index: QuadIndex): Iterable<InferenceResult> {
     const { subject, predicate, object } = quad;
     const predicateIri = predicate.value;
-    const subjectIri   = subject.value;
-    const objectIri    = object.value;
+    const subjectKey   = QuadIndex.getTermKey(subject);
+    const objectKey    = QuadIndex.getTermKey(object);
 
     if (predicateIri === RDF.type) {
         // cls-nothing2: x type owl:Nothing → inconsistency
-        if (objectIri === OWL.Nothing) {
+        if (objectKey === OWL.Nothing) {
             yield infer(makeTriple(owl.Thing, rdfs.subClassOf, owl.Nothing), 'cls-nothing2', quad);
         }
     }
 
     // cls-hv2: c hasValue v on p, x p v → x type c
     // Fires for any quad x p v (not just rdf:type).
-    for (const restriction of index.getSubjects(OWL.hasValue, objectIri)) {
-        const propertiesOnRestriction = index.getObjects(OWL.onProperty, restriction.value);
+    for (const restriction of index.getSubjects(OWL.hasValue, objectKey)) {
+        const propertiesOnRestriction = index.getObjects(OWL.onProperty, QuadIndex.getTermKey(restriction));
 
         for (const propertyTerm of propertiesOnRestriction) {
             if (propertyTerm.value === predicateIri) {
@@ -79,7 +79,7 @@ export function* classSingleQuad(quad: rdfjs.Quad, index: QuadIndex): Iterable<I
     // cls-svf2: c someValuesFrom owl:Thing on p, x p y → x type c
     // Fires for any quad x p y (not just rdf:type).
     for (const restriction of index.getSubjects(OWL.someValuesFrom, OWL.Thing)) {
-        const propertiesOnRestriction = index.getObjects(OWL.onProperty, restriction.value);
+        const propertiesOnRestriction = index.getObjects(OWL.onProperty, QuadIndex.getTermKey(restriction));
 
         for (const propertyTerm of propertiesOnRestriction) {
             if (propertyTerm.value === predicateIri) {
@@ -96,8 +96,8 @@ export function* classSingleQuad(quad: rdfjs.Quad, index: QuadIndex): Iterable<I
 
     // cls-hv1: x type c, c hasValue v on p → x p v
     if (predicateIri === RDF.type) {
-        for (const value of index.getObjects(OWL.hasValue, objectIri)) {
-            const propertiesOnRestriction = index.getObjects(OWL.onProperty, objectIri);
+        for (const value of index.getObjects(OWL.hasValue, objectKey)) {
+            const propertiesOnRestriction = index.getObjects(OWL.onProperty, objectKey);
 
             for (const propertyTerm of propertiesOnRestriction) {
                 yield infer(
@@ -113,7 +113,7 @@ export function* classSingleQuad(quad: rdfjs.Quad, index: QuadIndex): Iterable<I
 
     // cls-oo: c oneOf list, u in list → u type c
     if (predicateIri === OWL.oneOf) {
-        for (const member of walkRdfList(objectIri, index)) {
+        for (const member of walkRdfList(objectKey, index)) {
             if (member.termType === 'NamedNode' || member.termType === 'BlankNode') {
                 yield infer(
                     makeTriple(member as rdfjs.Quad_Subject, rdf.type, subject as rdfjs.Quad_Object),
@@ -126,8 +126,8 @@ export function* classSingleQuad(quad: rdfjs.Quad, index: QuadIndex): Iterable<I
 
     // cls-int2: c intersectionOf list, x type c → x type each component
     if (predicateIri === OWL.intersectionOf) {
-        for (const instance of index.getSubjects(RDF.type, subjectIri)) {
-            for (const component of walkRdfList(objectIri, index)) {
+        for (const instance of index.getSubjects(RDF.type, subjectKey)) {
+            for (const component of walkRdfList(objectKey, index)) {
                 yield infer(
                     makeTriple(instance as rdfjs.Quad_Subject, rdf.type, component),
                     'cls-int2',
@@ -140,8 +140,8 @@ export function* classSingleQuad(quad: rdfjs.Quad, index: QuadIndex): Iterable<I
 
     // cls-uni: c unionOf list, x type component → x type c
     if (predicateIri === OWL.unionOf) {
-        for (const component of walkRdfList(objectIri, index)) {
-            for (const instance of index.getSubjects(RDF.type, component.value)) {
+        for (const component of walkRdfList(objectKey, index)) {
+            for (const instance of index.getSubjects(RDF.type, QuadIndex.getTermKey(component))) {
                 yield infer(
                     makeTriple(instance as rdfjs.Quad_Subject, rdf.type, subject as rdfjs.Quad_Object),
                     'cls-uni',
@@ -154,8 +154,8 @@ export function* classSingleQuad(quad: rdfjs.Quad, index: QuadIndex): Iterable<I
 
     // cls-com: c complementOf d, x type c AND x type d → inconsistency
     if (predicateIri === OWL.complementOf) {
-        for (const instance of index.getSubjects(RDF.type, subjectIri)) {
-            if (index.has(RDF.type, instance.value, objectIri)) {
+        for (const instance of index.getSubjects(RDF.type, subjectKey)) {
+            if (index.has(RDF.type, QuadIndex.getTermKey(instance), objectKey)) {
                 yield infer(
                     makeTriple(owl.Thing, rdfs.subClassOf, owl.Nothing),
                     'cls-com',
@@ -186,24 +186,24 @@ export function* classSingleQuad(quad: rdfjs.Quad, index: QuadIndex): Iterable<I
  */
 export function* classJoin(index: QuadIndex): Iterable<InferenceResult> {
     // cls-int1: c intersectionOf list, x type each component → x type c
-    for (const [classIri, listHeadNodes] of index.byPS.get(OWL.intersectionOf) ?? []) {
+    for (const [classKey, listHeadNodes] of index.byPS.get(OWL.intersectionOf) ?? []) {
         for (const listHeadNode of listHeadNodes) {
-            const components = walkRdfList(listHeadNode.value, index);
+            const components = walkRdfList(QuadIndex.getTermKey(listHeadNode), index);
 
             if (components.length === 0) continue;
 
             // Find candidates: typed as first component.
-            const candidates = index.getSubjects(RDF.type, components[0].value);
+            const candidates = index.getSubjects(RDF.type, QuadIndex.getTermKey(components[0]));
 
             outer: for (const instance of candidates) {
                 for (let i = 1; i < components.length; i++) {
-                    if (!index.has(RDF.type, instance.value, components[i].value)) continue outer;
+                    if (!index.has(RDF.type, QuadIndex.getTermKey(instance), QuadIndex.getTermKey(components[i]))) continue outer;
                 }
 
                 yield infer(
-                    makeTriple(instance as rdfjs.Quad_Subject, rdf.type, namedNode(classIri)),
+                    makeTriple(instance as rdfjs.Quad_Subject, rdf.type, index.getSubjectTerm(classKey)),
                     'cls-int1',
-                    makeTriple(namedNode(classIri), namedNode(OWL.intersectionOf), listHeadNode),
+                    makeTriple(index.getSubjectTerm(classKey), namedNode(OWL.intersectionOf), listHeadNode),
                     ...components.map(component => makeTriple(instance as rdfjs.Quad_Subject, rdf.type, component)),
                 );
             }
@@ -211,20 +211,20 @@ export function* classJoin(index: QuadIndex): Iterable<InferenceResult> {
     }
 
     // cls-svf1: c someValuesFrom d on p (d != owl:Thing), x p y, y type d → x type c
-    for (const [classIri, fillerNodes] of index.byPS.get(OWL.someValuesFrom) ?? []) {
+    for (const [classKey, fillerNodes] of index.byPS.get(OWL.someValuesFrom) ?? []) {
         for (const filler of fillerNodes) {
-            if (filler.value === OWL.Thing) continue;
+            if (QuadIndex.getTermKey(filler) === OWL.Thing) continue;
 
-            const propertiesOnRestriction = index.getObjects(OWL.onProperty, classIri);
+            const propertiesOnRestriction = index.getObjects(OWL.onProperty, classKey);
 
             for (const propertyTerm of propertiesOnRestriction) {
-                for (const fillerInstance of index.getSubjects(RDF.type, filler.value)) {
-                    for (const instance of index.getSubjects(propertyTerm.value, fillerInstance.value)) {
+                for (const fillerInstance of index.getSubjects(RDF.type, QuadIndex.getTermKey(filler))) {
+                    for (const instance of index.getSubjects(QuadIndex.getTermKey(propertyTerm), QuadIndex.getTermKey(fillerInstance))) {
                         yield infer(
-                            makeTriple(instance as rdfjs.Quad_Subject, rdf.type, namedNode(classIri)),
+                            makeTriple(instance as rdfjs.Quad_Subject, rdf.type, index.getSubjectTerm(classKey)),
                             'cls-svf1',
-                            makeTriple(namedNode(classIri), namedNode(OWL.someValuesFrom), filler),
-                            makeTriple(namedNode(classIri), namedNode(OWL.onProperty), propertyTerm),
+                            makeTriple(index.getSubjectTerm(classKey), namedNode(OWL.someValuesFrom), filler),
+                            makeTriple(index.getSubjectTerm(classKey), namedNode(OWL.onProperty), propertyTerm),
                             makeTriple(instance as rdfjs.Quad_Subject, propertyTerm as rdfjs.Quad_Predicate, fillerInstance),
                             makeTriple(fillerInstance as rdfjs.Quad_Subject, rdf.type, filler),
                         );
@@ -235,20 +235,20 @@ export function* classJoin(index: QuadIndex): Iterable<InferenceResult> {
     }
 
     // cls-avf: c allValuesFrom d on p, x type c, x p y → y type d
-    for (const [classIri, fillerNodes] of index.byPS.get(OWL.allValuesFrom) ?? []) {
+    for (const [classKey, fillerNodes] of index.byPS.get(OWL.allValuesFrom) ?? []) {
         for (const filler of fillerNodes) {
-            const propertiesOnRestriction = index.getObjects(OWL.onProperty, classIri);
+            const propertiesOnRestriction = index.getObjects(OWL.onProperty, classKey);
 
             for (const propertyTerm of propertiesOnRestriction) {
-                for (const instance of index.getSubjects(RDF.type, classIri)) {
-                    for (const value of index.getObjects(propertyTerm.value, instance.value)) {
+                for (const instance of index.getSubjects(RDF.type, classKey)) {
+                    for (const value of index.getObjects(QuadIndex.getTermKey(propertyTerm), QuadIndex.getTermKey(instance))) {
                         if (value.termType === 'NamedNode' || value.termType === 'BlankNode') {
                             yield infer(
                                 makeTriple(value as rdfjs.Quad_Subject, rdf.type, filler),
                                 'cls-avf',
-                                makeTriple(namedNode(classIri), namedNode(OWL.allValuesFrom), filler),
-                                makeTriple(namedNode(classIri), namedNode(OWL.onProperty), propertyTerm),
-                                makeTriple(instance as rdfjs.Quad_Subject, rdf.type, namedNode(classIri)),
+                                makeTriple(index.getSubjectTerm(classKey), namedNode(OWL.allValuesFrom), filler),
+                                makeTriple(index.getSubjectTerm(classKey), namedNode(OWL.onProperty), propertyTerm),
+                                makeTriple(instance as rdfjs.Quad_Subject, rdf.type, index.getSubjectTerm(classKey)),
                                 makeTriple(instance as rdfjs.Quad_Subject, propertyTerm as rdfjs.Quad_Predicate, value),
                             );
                         }
@@ -259,23 +259,23 @@ export function* classJoin(index: QuadIndex): Iterable<InferenceResult> {
     }
 
     // cls-maxc1: c maxCardinality "0" on p, x type c, x p y → inconsistency
-    for (const [classIri, cardinalityNodes] of index.byPS.get(OWL.maxCardinality) ?? []) {
+    for (const [classKey, cardinalityNodes] of index.byPS.get(OWL.maxCardinality) ?? []) {
         for (const cardinality of cardinalityNodes) {
             if (cardinality.value !== ZERO) continue;
 
-            const propertiesOnRestriction = index.getObjects(OWL.onProperty, classIri);
+            const propertiesOnRestriction = index.getObjects(OWL.onProperty, classKey);
 
             for (const propertyTerm of propertiesOnRestriction) {
-                for (const instance of index.getSubjects(RDF.type, classIri)) {
-                    const values = index.getObjects(propertyTerm.value, instance.value);
+                for (const instance of index.getSubjects(RDF.type, classKey)) {
+                    const values = index.getObjects(QuadIndex.getTermKey(propertyTerm), QuadIndex.getTermKey(instance));
 
                     if (values.size > 0) {
                         yield infer(
                             makeTriple(owl.Thing, rdfs.subClassOf, owl.Nothing),
                             'cls-maxc1',
-                            makeTriple(namedNode(classIri), namedNode(OWL.maxCardinality), cardinality),
-                            makeTriple(namedNode(classIri), namedNode(OWL.onProperty), propertyTerm),
-                            makeTriple(instance as rdfjs.Quad_Subject, rdf.type, namedNode(classIri)),
+                            makeTriple(index.getSubjectTerm(classKey), namedNode(OWL.maxCardinality), cardinality),
+                            makeTriple(index.getSubjectTerm(classKey), namedNode(OWL.onProperty), propertyTerm),
+                            makeTriple(instance as rdfjs.Quad_Subject, rdf.type, index.getSubjectTerm(classKey)),
                             ...[...values].map(value => makeTriple(instance as rdfjs.Quad_Subject, propertyTerm as rdfjs.Quad_Predicate, value)),
                         );
                     }
@@ -285,24 +285,24 @@ export function* classJoin(index: QuadIndex): Iterable<InferenceResult> {
     }
 
     // cls-maxc2: c maxCardinality "1" on p, x type c, x p y1, x p y2 → y1 sameAs y2
-    for (const [classIri, cardinalityNodes] of index.byPS.get(OWL.maxCardinality) ?? []) {
+    for (const [classKey, cardinalityNodes] of index.byPS.get(OWL.maxCardinality) ?? []) {
         for (const cardinality of cardinalityNodes) {
             if (cardinality.value !== ONE) continue;
 
-            const propertiesOnRestriction = index.getObjects(OWL.onProperty, classIri);
+            const propertiesOnRestriction = index.getObjects(OWL.onProperty, classKey);
 
             for (const propertyTerm of propertiesOnRestriction) {
-                for (const instance of index.getSubjects(RDF.type, classIri)) {
-                    const values = [...index.getObjects(propertyTerm.value, instance.value)];
+                for (const instance of index.getSubjects(RDF.type, classKey)) {
+                    const values = [...index.getObjects(QuadIndex.getTermKey(propertyTerm), QuadIndex.getTermKey(instance))];
 
                     for (let i = 0; i < values.length; i++) {
                         for (let j = i + 1; j < values.length; j++) {
                             yield infer(
                                 makeTriple(values[i] as rdfjs.Quad_Subject, owl.sameAs, values[j]),
                                 'cls-maxc2',
-                                makeTriple(namedNode(classIri), namedNode(OWL.maxCardinality), cardinality),
-                                makeTriple(namedNode(classIri), namedNode(OWL.onProperty), propertyTerm),
-                                makeTriple(instance as rdfjs.Quad_Subject, rdf.type, namedNode(classIri)),
+                                makeTriple(index.getSubjectTerm(classKey), namedNode(OWL.maxCardinality), cardinality),
+                                makeTriple(index.getSubjectTerm(classKey), namedNode(OWL.onProperty), propertyTerm),
+                                makeTriple(instance as rdfjs.Quad_Subject, rdf.type, index.getSubjectTerm(classKey)),
                                 makeTriple(instance as rdfjs.Quad_Subject, propertyTerm as rdfjs.Quad_Predicate, values[i]),
                                 makeTriple(instance as rdfjs.Quad_Subject, propertyTerm as rdfjs.Quad_Predicate, values[j]),
                             );
@@ -314,28 +314,28 @@ export function* classJoin(index: QuadIndex): Iterable<InferenceResult> {
     }
 
     // cls-maxqc1/2/3/4: qualified max cardinality constraints
-    for (const [classIri, cardinalityNodes] of index.byPS.get(OWL.maxQualifiedCardinality) ?? []) {
+    for (const [classKey, cardinalityNodes] of index.byPS.get(OWL.maxQualifiedCardinality) ?? []) {
         for (const cardinality of cardinalityNodes) {
-            const propertiesOnRestriction = index.getObjects(OWL.onProperty, classIri);
-            const scopedClasses           = index.getObjects(OWL.onClass, classIri);
+            const propertiesOnRestriction = index.getObjects(OWL.onProperty, classKey);
+            const scopedClasses           = index.getObjects(OWL.onClass, classKey);
 
             for (const propertyTerm of propertiesOnRestriction) {
                 for (const scopedClass of scopedClasses) {
-                    const isScopedToOwlThing = scopedClass.value === OWL.Thing;
+                    const isScopedToOwlThing = QuadIndex.getTermKey(scopedClass) === OWL.Thing;
 
                     if (cardinality.value === ZERO) {
                         // cls-maxqc1: qualifiedCardinality "0" on d, x type c, x p y, y type d → inconsistency
                         // cls-maxqc2: qualifiedCardinality "0" on owl:Thing, x type c, x p y → inconsistency
-                        for (const instance of index.getSubjects(RDF.type, classIri)) {
-                            for (const value of index.getObjects(propertyTerm.value, instance.value)) {
-                                if (isScopedToOwlThing || index.has(RDF.type, value.value, scopedClass.value)) {
+                        for (const instance of index.getSubjects(RDF.type, classKey)) {
+                            for (const value of index.getObjects(QuadIndex.getTermKey(propertyTerm), QuadIndex.getTermKey(instance))) {
+                                if (isScopedToOwlThing || index.has(RDF.type, QuadIndex.getTermKey(value), QuadIndex.getTermKey(scopedClass))) {
                                     yield infer(
                                         makeTriple(owl.Thing, rdfs.subClassOf, owl.Nothing),
                                         isScopedToOwlThing ? 'cls-maxqc2' : 'cls-maxqc1',
-                                        makeTriple(namedNode(classIri), namedNode(OWL.maxQualifiedCardinality), cardinality),
-                                        makeTriple(namedNode(classIri), namedNode(OWL.onProperty), propertyTerm),
-                                        makeTriple(namedNode(classIri), namedNode(OWL.onClass), scopedClass),
-                                        makeTriple(instance as rdfjs.Quad_Subject, rdf.type, namedNode(classIri)),
+                                        makeTriple(index.getSubjectTerm(classKey), namedNode(OWL.maxQualifiedCardinality), cardinality),
+                                        makeTriple(index.getSubjectTerm(classKey), namedNode(OWL.onProperty), propertyTerm),
+                                        makeTriple(index.getSubjectTerm(classKey), namedNode(OWL.onClass), scopedClass),
+                                        makeTriple(instance as rdfjs.Quad_Subject, rdf.type, index.getSubjectTerm(classKey)),
                                         makeTriple(instance as rdfjs.Quad_Subject, propertyTerm as rdfjs.Quad_Predicate, value),
                                         ...(isScopedToOwlThing ? [] : [makeTriple(value as rdfjs.Quad_Subject, rdf.type, scopedClass)]),
                                     );
@@ -346,19 +346,19 @@ export function* classJoin(index: QuadIndex): Iterable<InferenceResult> {
 
                     if (cardinality.value === ONE) {
                         // cls-maxqc3/4: two qualified values → sameAs
-                        for (const instance of index.getSubjects(RDF.type, classIri)) {
-                            const qualifiedValues = [...index.getObjects(propertyTerm.value, instance.value)]
-                                .filter(value => isScopedToOwlThing || index.has(RDF.type, value.value, scopedClass.value));
+                        for (const instance of index.getSubjects(RDF.type, classKey)) {
+                            const qualifiedValues = [...index.getObjects(QuadIndex.getTermKey(propertyTerm), QuadIndex.getTermKey(instance))]
+                                .filter(value => isScopedToOwlThing || index.has(RDF.type, QuadIndex.getTermKey(value), QuadIndex.getTermKey(scopedClass)));
 
                             for (let i = 0; i < qualifiedValues.length; i++) {
                                 for (let j = i + 1; j < qualifiedValues.length; j++) {
                                     yield infer(
                                         makeTriple(qualifiedValues[i] as rdfjs.Quad_Subject, owl.sameAs, qualifiedValues[j]),
                                         isScopedToOwlThing ? 'cls-maxqc4' : 'cls-maxqc3',
-                                        makeTriple(namedNode(classIri), namedNode(OWL.maxQualifiedCardinality), cardinality),
-                                        makeTriple(namedNode(classIri), namedNode(OWL.onProperty), propertyTerm),
-                                        makeTriple(namedNode(classIri), namedNode(OWL.onClass), scopedClass),
-                                        makeTriple(instance as rdfjs.Quad_Subject, rdf.type, namedNode(classIri)),
+                                        makeTriple(index.getSubjectTerm(classKey), namedNode(OWL.maxQualifiedCardinality), cardinality),
+                                        makeTriple(index.getSubjectTerm(classKey), namedNode(OWL.onProperty), propertyTerm),
+                                        makeTriple(index.getSubjectTerm(classKey), namedNode(OWL.onClass), scopedClass),
+                                        makeTriple(instance as rdfjs.Quad_Subject, rdf.type, index.getSubjectTerm(classKey)),
                                         makeTriple(instance as rdfjs.Quad_Subject, propertyTerm as rdfjs.Quad_Predicate, qualifiedValues[i]),
                                         makeTriple(instance as rdfjs.Quad_Subject, propertyTerm as rdfjs.Quad_Predicate, qualifiedValues[j]),
                                     );
@@ -372,19 +372,19 @@ export function* classJoin(index: QuadIndex): Iterable<InferenceResult> {
     }
 }
 
-function walkRdfList(listHeadIri: string, index: QuadIndex): rdfjs.Quad_Object[] {
-    const firstNodes = index.getObjects(RDF.first, listHeadIri);
+function walkRdfList(listHeadKey: string, index: QuadIndex): rdfjs.Quad_Object[] {
+    const firstNodes = index.getObjects(RDF.first, listHeadKey);
 
     if (firstNodes.size === 0) return [];
 
     const [first] = firstNodes;
-    const restNodes = index.getObjects(RDF.rest, listHeadIri);
+    const restNodes = index.getObjects(RDF.rest, listHeadKey);
 
     if (restNodes.size === 0) return [first];
 
     const [rest] = restNodes;
 
-    if (rest.value === RDF.nil) return [first];
+    if (QuadIndex.getTermKey(rest) === RDF.nil) return [first];
 
-    return [first, ...walkRdfList(rest.value, index)];
+    return [first, ...walkRdfList(QuadIndex.getTermKey(rest), index)];
 }
