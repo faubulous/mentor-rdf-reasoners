@@ -195,9 +195,13 @@ const INTEGER_BOUNDS = new Map<string, IntegerBounds>([
     [XSD + 'unsignedByte',       { min: 0n,                    max: 255n }],
 ]);
 
+/**
+ * Returns `true` if `n` lies within the value range of the given integer datatype.
+ *
+ * Every datatype of the `integer` family has an entry in {@link INTEGER_BOUNDS}.
+ */
 function inIntegerBounds(n: bigint, datatypeUri: string): boolean {
-    const bounds = INTEGER_BOUNDS.get(datatypeUri);
-    if (!bounds) return true;
+    const bounds = INTEGER_BOUNDS.get(datatypeUri)!;
     if (bounds.min !== null && n < bounds.min) return false;
     if (bounds.max !== null && n > bounds.max) return false;
     return true;
@@ -312,17 +316,28 @@ export function xsdValuesEqual(lt1: rdfjs.Literal, lt2: rdfjs.Literal): boolean 
     if (v1 === null || v2 === null) return null;
     if (v1.kind !== v2.kind) return null;
 
+    return parsedValuesEqual(v1, v2);
+}
+
+/**
+ * Returns `true` if two parsed values are the same point in a shared value space.
+ * Values of different kinds are never equal.
+ *
+ * IEEE 754 semantics are preserved: `Object.is()` distinguishes `+0` from `-0`,
+ * and two `NaN` values are considered equal (they occupy the same value-space point).
+ */
+export function parsedValuesEqual(v1: XsdValue, v2: XsdValue): boolean {
+    if (v1.kind !== v2.kind) return false;
+
     if (v1.kind === 'float' || v1.kind === 'double') {
         const a = v1.n;
         const b = (v2 as typeof v1).n;
 
         // NaN === NaN in value-space terms (same point)
         if (isNaN(a) && isNaN(b)) return true;
-        
+
         return Object.is(a, b);
     }
-
-    if (v1.kind === 'integer') return v1.n === (v2 as typeof v1).n;
 
     return v1.n === (v2 as typeof v1).n;
 }
