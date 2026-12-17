@@ -148,7 +148,7 @@ export function* datatypesSingleQuad(quad: rdfjs.Quad, index: QuadIndex): Iterab
     yield infer(typeTriple, 'dt-type2', quad);
 
     // dt-not-type: compare the new type against all types already indexed for this literal
-    for (const existingType of index.getObjects(RDF.type, literal.value)) {
+    for (const existingType of index.getObjects(RDF.type, QuadIndex.getTermKey(literal))) {
         if (existingType.termType !== 'NamedNode') continue;
         const existingDt = existingType.value;
         if (existingDt === dt) continue;
@@ -189,8 +189,8 @@ export function* datatypesSingleQuad(quad: rdfjs.Quad, index: QuadIndex): Iterab
 export function* datatypesJoin(index: QuadIndex): Iterable<InferenceResult> {
     // Collect every (Literal, declaredDatatypeUri) pair visible in the index.
     // index.pairs(RDF.type) iterates all (subject, object) pairs for rdf:type.
-    // When dt-type2 fires it stores the Literal as the subject; byST tracks the
-    // actual term so pairs() returns the real Literal term, not a string.
+    // When dt-type2 fires it stores the Literal as the subject; the index keys it
+    // by term, so pairs() returns the real Literal term, not a string.
     // The index holds each (subject, rdf:type, object) once, so no pair repeats.
 
     interface TypedLiteral {
@@ -215,17 +215,17 @@ export function* datatypesJoin(index: QuadIndex): Iterable<InferenceResult> {
         typedLiterals.push({ literal, dtUri, parsed });
     }
 
-    // Pairwise comparison: only compare literals with the same parsed kind
-    // (same value-space family) and different lexical forms.
+    // Pairwise comparison: only compare distinct literals with the same parsed kind
+    // (same value-space family).
     for (let i = 0; i < typedLiterals.length; i++) {
         for (let j = i + 1; j < typedLiterals.length; j++) {
             const r1 = typedLiterals[i];
             const r2 = typedLiterals[j];
 
             if (r1.parsed.kind !== r2.parsed.kind) continue;
-            // If the lexical forms are identical the literals are trivially equal —
+            // The same literal with two types is trivially equal to itself —
             // no inference needed.
-            if (r1.literal.value === r2.literal.value) continue;
+            if (r1.literal.equals(r2.literal)) continue;
 
             const lt1 = r1.literal as unknown as rdfjs.Quad_Subject;
             const lt2 = r2.literal as unknown as rdfjs.Quad_Subject;

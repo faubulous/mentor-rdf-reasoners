@@ -45,8 +45,8 @@ function makeTriple(subject: rdfjs.Quad_Subject, predicate: rdfjs.Quad_Predicate
 export function* propertySingleQuad(quad: rdfjs.Quad, index: QuadIndex): Iterable<InferenceResult> {
     const { subject, predicate, object } = quad;
     const predicateIri = predicate.value;
-    const subjectIri   = subject.value;
-    const objectIri    = object.value;
+    const subjectKey   = QuadIndex.getTermKey(subject);
+    const objectKey    = QuadIndex.getTermKey(object);
 
     // prp-dom: p domain c, x p y → x type c
     for (const domainClass of index.getObjects(RDFS.domain, predicateIri)) {
@@ -136,7 +136,7 @@ export function* propertySingleQuad(quad: rdfjs.Quad, index: QuadIndex): Iterabl
     }
 
     // prp-irp: p type IrreflexiveProperty, x p x → inconsistency
-    if (subjectIri === objectIri && index.has(RDF.type, predicateIri, OWL.IrreflexiveProperty)) {
+    if (subjectKey === objectKey && index.has(RDF.type, predicateIri, OWL.IrreflexiveProperty)) {
         yield infer(
             makeTriple(owl.Thing, rdfs.subClassOf, owl.Nothing),
             'prp-irp',
@@ -147,7 +147,7 @@ export function* propertySingleQuad(quad: rdfjs.Quad, index: QuadIndex): Iterabl
 
     // prp-rflx: p type ReflexiveProperty, x type owl:Thing → x p x
     if (predicateIri === RDF.type) {
-        if (objectIri === OWL.Thing) {
+        if (objectKey === OWL.Thing) {
             for (const reflexiveProp of index.getSubjects(RDF.type, OWL.ReflexiveProperty)) {
                 if (subject.termType === 'NamedNode' || subject.termType === 'BlankNode') {
                     yield infer(
@@ -160,7 +160,7 @@ export function* propertySingleQuad(quad: rdfjs.Quad, index: QuadIndex): Iterabl
             }
         }
 
-        if (objectIri === OWL.ReflexiveProperty) {
+        if (objectKey === OWL.ReflexiveProperty) {
             for (const thing of index.getSubjects(RDF.type, OWL.Thing)) {
                 yield infer(
                     makeTriple(thing as rdfjs.Quad_Subject, subject as rdfjs.Quad_Predicate, thing as rdfjs.Quad_Object),
@@ -206,33 +206,32 @@ export function* propertyJoin(index: QuadIndex): Iterable<InferenceResult> {
 
         if (!bySubject) continue;
 
-        for (const [subjectIri, objects] of bySubject) {
+        for (const [subjectKey, objects] of bySubject) {
+            const subjectTerm = index.getSubjectTerm(subjectKey);
             const objectArray = [...objects];
 
             for (let i = 0; i < objectArray.length; i++) {
                 for (let j = i + 1; j < objectArray.length; j++) {
-                    if (objectArray[i].value !== objectArray[j].value) {
-                        // dt-diff: if both are literals they denote distinct values → inconsistency
-                        const firstAssertion = makeTriple(namedNode(subjectIri), namedNode(propertyIri), objectArray[i]);
-                        const secondAssertion = makeTriple(namedNode(subjectIri), namedNode(propertyIri), objectArray[j]);
+                    const firstAssertion = makeTriple(subjectTerm, namedNode(propertyIri), objectArray[i]);
+                    const secondAssertion = makeTriple(subjectTerm, namedNode(propertyIri), objectArray[j]);
 
-                        if (objectArray[i].termType === 'Literal' && objectArray[j].termType === 'Literal') {
-                            yield infer(
-                                makeTriple(owl.Thing, rdfs.subClassOf, owl.Nothing),
-                                'dt-diff',
-                                makeTriple(namedNode(propertyIri), rdf.type, namedNode(OWL.FunctionalProperty)),
-                                firstAssertion,
-                                secondAssertion,
-                            );
-                        } else {
-                            yield infer(
-                                makeTriple(objectArray[i] as rdfjs.Quad_Subject, owl.sameAs, objectArray[j]),
-                                'prp-fp',
-                                makeTriple(namedNode(propertyIri), rdf.type, namedNode(OWL.FunctionalProperty)),
-                                firstAssertion,
-                                secondAssertion,
-                            );
-                        }
+                    // dt-diff: if both are literals they denote distinct values → inconsistency
+                    if (objectArray[i].termType === 'Literal' && objectArray[j].termType === 'Literal') {
+                        yield infer(
+                            makeTriple(owl.Thing, rdfs.subClassOf, owl.Nothing),
+                            'dt-diff',
+                            makeTriple(namedNode(propertyIri), rdf.type, namedNode(OWL.FunctionalProperty)),
+                            firstAssertion,
+                            secondAssertion,
+                        );
+                    } else {
+                        yield infer(
+                            makeTriple(objectArray[i] as rdfjs.Quad_Subject, owl.sameAs, objectArray[j]),
+                            'prp-fp',
+                            makeTriple(namedNode(propertyIri), rdf.type, namedNode(OWL.FunctionalProperty)),
+                            firstAssertion,
+                            secondAssertion,
+                        );
                     }
                 }
             }
@@ -250,26 +249,26 @@ export function* propertyJoin(index: QuadIndex): Iterable<InferenceResult> {
         const entries = [...bySubject.entries()];
 
         for (let i = 0; i < entries.length; i++) {
-            const [y1Iri, x1Set] = entries[i];
+            const [y1Key, x1Set] = entries[i];
 
             for (let j = i + 1; j < entries.length; j++) {
-                const [y2Iri, x2Set] = entries[j];
+                const [y2Key, x2Set] = entries[j];
 
                 for (const x1 of x1Set) {
                     for (const x2 of x2Set) {
-                        const diffTriple = index.has(OWL.differentFrom, x1.value, x2.value)
+                        const diffTriple = index.has(OWL.differentFrom, QuadIndex.getTermKey(x1), QuadIndex.getTermKey(x2))
                             ? makeTriple(x1 as rdfjs.Quad_Subject, owl.differentFrom, x2)
-                            : index.has(OWL.differentFrom, x2.value, x1.value)
+                            : index.has(OWL.differentFrom, QuadIndex.getTermKey(x2), QuadIndex.getTermKey(x1))
                                 ? makeTriple(x2 as rdfjs.Quad_Subject, owl.differentFrom, x1)
                                 : null;
 
                         if (diffTriple) {
                             yield infer(
-                                makeTriple(namedNode(y1Iri), owl.differentFrom, namedNode(y2Iri)),
+                                makeTriple(index.getSubjectTerm(y1Key), owl.differentFrom, index.getSubjectTerm(y2Key)),
                                 'prp-fp-dif',
                                 makeTriple(namedNode(propertyIri), rdf.type, namedNode(OWL.FunctionalProperty)),
-                                makeTriple(namedNode(y1Iri), namedNode(propertyIri), x1),
-                                makeTriple(namedNode(y2Iri), namedNode(propertyIri), x2),
+                                makeTriple(index.getSubjectTerm(y1Key), namedNode(propertyIri), x1),
+                                makeTriple(index.getSubjectTerm(y2Key), namedNode(propertyIri), x2),
                                 diffTriple,
                             );
                         }
@@ -287,10 +286,9 @@ export function* propertyJoin(index: QuadIndex): Iterable<InferenceResult> {
 
         if (!byObject) continue;
 
-        for (const [objectIri, subjects] of byObject) {
+        for (const [objectKey, subjects] of byObject) {
             const subjectArray = [...subjects];
-            const firstSubject = subjectArray[0] as rdfjs.Quad_Subject;
-            const objectTerm = [...index.getObjects(propertyIri, firstSubject.value)].find(obj => obj.value === objectIri) as rdfjs.Quad_Object;
+            const objectTerm = findObjectTerm(index, propertyIri, subjectArray[0], objectKey);
 
             for (let i = 0; i < subjectArray.length; i++) {
                 for (let j = i + 1; j < subjectArray.length; j++) {
@@ -315,12 +313,12 @@ export function* propertyJoin(index: QuadIndex): Iterable<InferenceResult> {
 
         const propertyTerm = namedNode(propertyIri);
 
-        for (const [subjectIri, intermediates] of bySubject) {
-            const subjectTerm = namedNode(subjectIri);
+        for (const [subjectKey, intermediates] of bySubject) {
+            const subjectTerm = index.getSubjectTerm(subjectKey);
 
             for (const intermediate of intermediates) {
-                for (const transitiveTarget of index.getObjects(propertyIri, intermediate.value)) {
-                    if (transitiveTarget.value !== subjectIri) {
+                for (const transitiveTarget of index.getObjects(propertyIri, QuadIndex.getTermKey(intermediate))) {
+                    if (QuadIndex.getTermKey(transitiveTarget) !== subjectKey) {
                         yield infer(
                             makeTriple(subjectTerm, propertyTerm, transitiveTarget),
                             'prp-trp',
@@ -341,14 +339,16 @@ export function* propertyJoin(index: QuadIndex): Iterable<InferenceResult> {
 
         if (!bySubject) continue;
 
-        for (const [subjectIri, objects] of bySubject) {
+        for (const [subjectKey, objects] of bySubject) {
             for (const object of objects) {
-                if (index.has(propertyIri, object.value, subjectIri)) {
+                if (index.has(propertyIri, QuadIndex.getTermKey(object), subjectKey)) {
+                    const subjectTerm = index.getSubjectTerm(subjectKey);
+
                     yield infer(
                         makeTriple(owl.Thing, rdfs.subClassOf, owl.Nothing),
                         'prp-asyp',
-                        makeTriple(namedNode(subjectIri), namedNode(propertyIri), object),
-                        makeTriple(object as rdfjs.Quad_Subject, namedNode(propertyIri), namedNode(subjectIri)),
+                        makeTriple(subjectTerm, namedNode(propertyIri), object),
+                        makeTriple(object as rdfjs.Quad_Subject, namedNode(propertyIri), subjectTerm),
                     );
                 }
             }
@@ -365,20 +365,20 @@ export function* propertyJoin(index: QuadIndex): Iterable<InferenceResult> {
 
             if (!bySubjectForFirst) continue;
 
-            for (const [subjectIri, firstObjects] of bySubjectForFirst) {
-                const secondObjects = index.byPS.get(secondPropertyIri)?.get(subjectIri);
+            for (const [subjectKey, firstObjects] of bySubjectForFirst) {
+                const secondObjects = index.byPS.get(secondPropertyIri)?.get(subjectKey);
 
                 if (!secondObjects) continue;
 
                 for (const firstObject of firstObjects) {
                     for (const secondObject of secondObjects) {
-                        if (firstObject.value === secondObject.value) {
+                        if (firstObject.equals(secondObject)) {
                             yield infer(
                                 makeTriple(owl.Thing, rdfs.subClassOf, owl.Nothing),
                                 'prp-pdw',
                                 makeTriple(namedNode(firstPropertyIri), namedNode(OWL.propertyDisjointWith), namedNode(secondPropertyIri)),
-                                makeTriple(namedNode(subjectIri), namedNode(firstPropertyIri), firstObject),
-                                makeTriple(namedNode(subjectIri), namedNode(secondPropertyIri), secondObject),
+                                makeTriple(index.getSubjectTerm(subjectKey), namedNode(firstPropertyIri), firstObject),
+                                makeTriple(index.getSubjectTerm(subjectKey), namedNode(secondPropertyIri), secondObject),
                             );
                         } else if (
                             (firstObject.termType === 'NamedNode' || firstObject.termType === 'BlankNode') &&
@@ -388,8 +388,8 @@ export function* propertyJoin(index: QuadIndex): Iterable<InferenceResult> {
                                 makeTriple(firstObject as rdfjs.Quad_Subject, owl.differentFrom, secondObject),
                                 'prp-pdw',
                                 makeTriple(namedNode(firstPropertyIri), namedNode(OWL.propertyDisjointWith), namedNode(secondPropertyIri)),
-                                makeTriple(namedNode(subjectIri), namedNode(firstPropertyIri), firstObject),
-                                makeTriple(namedNode(subjectIri), namedNode(secondPropertyIri), secondObject),
+                                makeTriple(index.getSubjectTerm(subjectKey), namedNode(firstPropertyIri), firstObject),
+                                makeTriple(index.getSubjectTerm(subjectKey), namedNode(secondPropertyIri), secondObject),
                             );
                         }
                     }
@@ -399,11 +399,11 @@ export function* propertyJoin(index: QuadIndex): Iterable<InferenceResult> {
     }
 
     // prp-adp: AllDisjointProperties members list
-    for (const [allDisjointIri, listHeadNodes] of index.byPS.get(OWL.members) ?? []) {
-        if (!index.has(RDF.type, allDisjointIri, OWL.AllDisjointProperties)) continue;
+    for (const [allDisjointKey, listHeadNodes] of index.byPS.get(OWL.members) ?? []) {
+        if (!index.has(RDF.type, allDisjointKey, OWL.AllDisjointProperties)) continue;
 
         for (const listHeadNode of listHeadNodes) {
-            const memberProperties = walkRdfList(listHeadNode.value, index);
+            const memberProperties = walkRdfList(QuadIndex.getTermKey(listHeadNode), index);
 
             for (let i = 0; i < memberProperties.length; i++) {
                 for (let j = i + 1; j < memberProperties.length; j++) {
@@ -413,21 +413,21 @@ export function* propertyJoin(index: QuadIndex): Iterable<InferenceResult> {
 
                     if (!bySubjectForFirst) continue;
 
-                    for (const [subjectIri, firstObjects] of bySubjectForFirst) {
-                        const secondObjects = index.byPS.get(secondPropertyIri)?.get(subjectIri);
+                    for (const [subjectKey, firstObjects] of bySubjectForFirst) {
+                        const secondObjects = index.byPS.get(secondPropertyIri)?.get(subjectKey);
 
                         if (!secondObjects) continue;
 
                         for (const firstObject of firstObjects) {
                             for (const secondObject of secondObjects) {
-                                if (firstObject.value === secondObject.value) {
+                                if (firstObject.equals(secondObject)) {
                                     yield infer(
                                         makeTriple(owl.Thing, rdfs.subClassOf, owl.Nothing),
                                         'prp-adp',
-                                        makeTriple(namedNode(allDisjointIri), rdf.type, namedNode(OWL.AllDisjointProperties)),
-                                        makeTriple(namedNode(allDisjointIri), namedNode(OWL.members), listHeadNode),
-                                        makeTriple(namedNode(subjectIri), namedNode(firstPropertyIri), firstObject),
-                                        makeTriple(namedNode(subjectIri), namedNode(secondPropertyIri), secondObject),
+                                        makeTriple(index.getSubjectTerm(allDisjointKey), rdf.type, namedNode(OWL.AllDisjointProperties)),
+                                        makeTriple(index.getSubjectTerm(allDisjointKey), namedNode(OWL.members), listHeadNode),
+                                        makeTriple(index.getSubjectTerm(subjectKey), namedNode(firstPropertyIri), firstObject),
+                                        makeTriple(index.getSubjectTerm(subjectKey), namedNode(secondPropertyIri), secondObject),
                                     );
                                 } else if (
                                     (firstObject.termType === 'NamedNode' || firstObject.termType === 'BlankNode') &&
@@ -436,10 +436,10 @@ export function* propertyJoin(index: QuadIndex): Iterable<InferenceResult> {
                                     yield infer(
                                         makeTriple(firstObject as rdfjs.Quad_Subject, owl.differentFrom, secondObject),
                                         'prp-adp',
-                                        makeTriple(namedNode(allDisjointIri), rdf.type, namedNode(OWL.AllDisjointProperties)),
-                                        makeTriple(namedNode(allDisjointIri), namedNode(OWL.members), listHeadNode),
-                                        makeTriple(namedNode(subjectIri), namedNode(firstPropertyIri), firstObject),
-                                        makeTriple(namedNode(subjectIri), namedNode(secondPropertyIri), secondObject),
+                                        makeTriple(index.getSubjectTerm(allDisjointKey), rdf.type, namedNode(OWL.AllDisjointProperties)),
+                                        makeTriple(index.getSubjectTerm(allDisjointKey), namedNode(OWL.members), listHeadNode),
+                                        makeTriple(index.getSubjectTerm(subjectKey), namedNode(firstPropertyIri), firstObject),
+                                        makeTriple(index.getSubjectTerm(subjectKey), namedNode(secondPropertyIri), secondObject),
                                     );
                                 }
                             }
@@ -461,25 +461,28 @@ export function* propertyJoin(index: QuadIndex): Iterable<InferenceResult> {
         const entries = [...byObject.entries()];
 
         for (let i = 0; i < entries.length; i++) {
-            const [x1Iri, y1Set] = entries[i];
+            const [x1Key, y1Set] = entries[i];
 
             for (let j = i + 1; j < entries.length; j++) {
-                const [x2Iri, y2Set] = entries[j];
+                const [x2Key, y2Set] = entries[j];
 
                 for (const y1 of y1Set) {
                     for (const y2 of y2Set) {
-                        const diffTriple = index.has(OWL.differentFrom, y1.value, y2.value)
+                        const diffTriple = index.has(OWL.differentFrom, QuadIndex.getTermKey(y1), QuadIndex.getTermKey(y2))
                             ? makeTriple(y1 as rdfjs.Quad_Subject, owl.differentFrom, y2)
-                            : index.has(OWL.differentFrom, y2.value, y1.value)
+                            : index.has(OWL.differentFrom, QuadIndex.getTermKey(y2), QuadIndex.getTermKey(y1))
                                 ? makeTriple(y2 as rdfjs.Quad_Subject, owl.differentFrom, y1)
                                 : null;
 
                         if (diffTriple) {
+                            const x1 = findObjectTerm(index, propertyIri, y1, x1Key);
+                            const x2 = findObjectTerm(index, propertyIri, y2, x2Key);
+
                             yield infer(
-                                makeTriple(namedNode(x1Iri), owl.differentFrom, namedNode(x2Iri)),
+                                makeTriple(x1 as rdfjs.Quad_Subject, owl.differentFrom, x2),
                                 'prp-ifp-dif',
-                                makeTriple(y1 as rdfjs.Quad_Subject, namedNode(propertyIri), namedNode(x1Iri)),
-                                makeTriple(y2 as rdfjs.Quad_Subject, namedNode(propertyIri), namedNode(x2Iri)),
+                                makeTriple(y1 as rdfjs.Quad_Subject, namedNode(propertyIri), x1),
+                                makeTriple(y2 as rdfjs.Quad_Subject, namedNode(propertyIri), x2),
                                 diffTriple,
                             );
                         }
@@ -494,19 +497,20 @@ export function* propertyJoin(index: QuadIndex): Iterable<InferenceResult> {
         const propertyTerm = namedNode(propertyIri);
 
         for (const listHeadNode of listHeadNodes) {
-            const chainProperties = walkRdfList(listHeadNode.value, index);
+            const chainProperties = walkRdfList(QuadIndex.getTermKey(listHeadNode), index);
 
             if (chainProperties.length < 2) continue;
 
             for (const start of (index.byPS.get(chainProperties[0].value) ?? new Map())) {
-                const [startSubjectIri] = start as [string, Set<rdfjs.Quad_Object>];
-                const reachableEnds = followPropertyChainWithPath(startSubjectIri, chainProperties.map(chainProperty => chainProperty.value), 0, index);
+                const [startSubjectKey] = start as [string, Set<rdfjs.Quad_Object>];
+                const startSubject = index.getSubjectTerm(startSubjectKey);
+                const reachableEnds = followPropertyChainWithPath(startSubject, chainProperties.map(chainProperty => chainProperty.value), 0, index);
 
-                for (const { endIri, path } of reachableEnds) {
+                for (const { end, path } of reachableEnds) {
                     yield infer(
-                        makeTriple(namedNode(startSubjectIri), propertyTerm, namedNode(endIri)),
+                        makeTriple(startSubject, propertyTerm, end),
                         'prp-spo2',
-                        makeTriple(namedNode(propertyIri), namedNode(OWL.propertyChainAxiom), listHeadNode),
+                        makeTriple(propertyTerm, namedNode(OWL.propertyChainAxiom), listHeadNode),
                         ...path,
                     );
                 }
@@ -517,9 +521,9 @@ export function* propertyJoin(index: QuadIndex): Iterable<InferenceResult> {
     // scm-chain-trans: p propertyChainAxiom [p, p] → p rdf:type owl:TransitiveProperty
     for (const [propertyIri, listHeadNodes] of index.byPS.get(OWL.propertyChainAxiom) ?? []) {
         for (const listHeadNode of listHeadNodes) {
-            const chain = walkRdfList(listHeadNode.value, index);
+            const chain = walkRdfList(QuadIndex.getTermKey(listHeadNode), index);
 
-            if (chain.length === 2 && chain[0].value === propertyIri && chain[1].value === propertyIri) {
+            if (chain.length === 2 && QuadIndex.getTermKey(chain[0]) === propertyIri && QuadIndex.getTermKey(chain[1]) === propertyIri) {
                 yield infer(
                     makeTriple(namedNode(propertyIri), rdf.type, owl.TransitiveProperty),
                     'scm-chain-trans',
@@ -530,23 +534,25 @@ export function* propertyJoin(index: QuadIndex): Iterable<InferenceResult> {
     }
 
     // prp-key: c hasKey list, x type c, y type c, all key values equal → x sameAs y
-    for (const [classIri, listHeadNodes] of index.byPS.get(OWL.hasKey) ?? []) {
+    for (const [classKey, listHeadNodes] of index.byPS.get(OWL.hasKey) ?? []) {
         for (const listHeadNode of listHeadNodes) {
-            const keyProperties = walkRdfList(listHeadNode.value, index).map(keyProperty => keyProperty.value);
-            const instances     = [...(index.getSubjects(RDF.type, classIri))];
+            const keyProperties = walkRdfList(QuadIndex.getTermKey(listHeadNode), index).map(keyProperty => keyProperty.value);
+            const instances     = [...(index.getSubjects(RDF.type, classKey))];
 
             for (let i = 0; i < instances.length; i++) {
                 for (let j = i + 1; j < instances.length; j++) {
-                    const firstInstanceIri  = instances[i].value;
-                    const secondInstanceIri = instances[j].value;
+                    const firstInstance  = instances[i];
+                    const secondInstance = instances[j];
 
-                    if (allKeyValuesMatch(firstInstanceIri, secondInstanceIri, keyProperties, index)) {
+                    if (allKeyValuesMatch(QuadIndex.getTermKey(firstInstance), QuadIndex.getTermKey(secondInstance), keyProperties, index)) {
+                        const classTerm = index.getSubjectTerm(classKey);
+
                         yield infer(
-                            makeTriple(namedNode(firstInstanceIri), owl.sameAs, namedNode(secondInstanceIri)),
+                            makeTriple(firstInstance, owl.sameAs, secondInstance as rdfjs.Quad_Object),
                             'prp-key',
-                            makeTriple(namedNode(classIri), namedNode(OWL.hasKey), listHeadNode),
-                            makeTriple(namedNode(firstInstanceIri), rdf.type, namedNode(classIri)),
-                            makeTriple(namedNode(secondInstanceIri), rdf.type, namedNode(classIri)),
+                            makeTriple(classTerm, namedNode(OWL.hasKey), listHeadNode),
+                            makeTriple(firstInstance, rdf.type, classTerm),
+                            makeTriple(secondInstance, rdf.type, classTerm),
                         );
                     }
                 }
@@ -555,34 +561,36 @@ export function* propertyJoin(index: QuadIndex): Iterable<InferenceResult> {
     }
 
     // prp-npa1: NegativePropertyAssertion + actual triple → inconsistency
-    for (const [assertionIri] of index.byPS.get(RDF.type) ?? []) {
-        if (!index.has(RDF.type, assertionIri, OWL.NegativePropertyAssertion)) continue;
+    for (const [assertionKey] of index.byPS.get(RDF.type) ?? []) {
+        if (!index.has(RDF.type, assertionKey, OWL.NegativePropertyAssertion)) continue;
 
-        for (const sourceIndividual of index.getObjects(OWL.sourceIndividual, assertionIri)) {
-            for (const assertionProperty of index.getObjects(OWL.assertionProperty, assertionIri)) {
-                for (const targetIndividual of index.getObjects(OWL.targetIndividual, assertionIri)) {
-                    if (index.has(assertionProperty.value, sourceIndividual.value, targetIndividual.value)) {
+        const assertionTerm = index.getSubjectTerm(assertionKey);
+
+        for (const sourceIndividual of index.getObjects(OWL.sourceIndividual, assertionKey)) {
+            for (const assertionProperty of index.getObjects(OWL.assertionProperty, assertionKey)) {
+                for (const targetIndividual of index.getObjects(OWL.targetIndividual, assertionKey)) {
+                    if (index.has(assertionProperty.value, QuadIndex.getTermKey(sourceIndividual), QuadIndex.getTermKey(targetIndividual))) {
                         yield infer(
                             makeTriple(owl.Thing, rdfs.subClassOf, owl.Nothing),
                             'prp-npa1',
-                            makeTriple(namedNode(assertionIri), rdf.type, namedNode(OWL.NegativePropertyAssertion)),
-                            makeTriple(namedNode(assertionIri), namedNode(OWL.sourceIndividual), sourceIndividual),
-                            makeTriple(namedNode(assertionIri), namedNode(OWL.assertionProperty), assertionProperty),
-                            makeTriple(namedNode(assertionIri), namedNode(OWL.targetIndividual), targetIndividual),
+                            makeTriple(assertionTerm, rdf.type, namedNode(OWL.NegativePropertyAssertion)),
+                            makeTriple(assertionTerm, namedNode(OWL.sourceIndividual), sourceIndividual),
+                            makeTriple(assertionTerm, namedNode(OWL.assertionProperty), assertionProperty),
+                            makeTriple(assertionTerm, namedNode(OWL.targetIndividual), targetIndividual),
                             makeTriple(sourceIndividual as rdfjs.Quad_Subject, assertionProperty as rdfjs.Quad_Predicate, targetIndividual),
                         );
                     }
                 }
 
-                for (const targetValue of index.getObjects(OWL.targetValue, assertionIri)) {
-                    if (index.has(assertionProperty.value, sourceIndividual.value, targetValue.value)) {
+                for (const targetValue of index.getObjects(OWL.targetValue, assertionKey)) {
+                    if (index.has(assertionProperty.value, QuadIndex.getTermKey(sourceIndividual), QuadIndex.getTermKey(targetValue))) {
                         yield infer(
                             makeTriple(owl.Thing, rdfs.subClassOf, owl.Nothing),
                             'prp-npa2',
-                            makeTriple(namedNode(assertionIri), rdf.type, namedNode(OWL.NegativePropertyAssertion)),
-                            makeTriple(namedNode(assertionIri), namedNode(OWL.sourceIndividual), sourceIndividual),
-                            makeTriple(namedNode(assertionIri), namedNode(OWL.assertionProperty), assertionProperty),
-                            makeTriple(namedNode(assertionIri), namedNode(OWL.targetValue), targetValue),
+                            makeTriple(assertionTerm, rdf.type, namedNode(OWL.NegativePropertyAssertion)),
+                            makeTriple(assertionTerm, namedNode(OWL.sourceIndividual), sourceIndividual),
+                            makeTriple(assertionTerm, namedNode(OWL.assertionProperty), assertionProperty),
+                            makeTriple(assertionTerm, namedNode(OWL.targetValue), targetValue),
                             makeTriple(sourceIndividual as rdfjs.Quad_Subject, assertionProperty as rdfjs.Quad_Predicate, targetValue),
                         );
                     }
@@ -606,57 +614,75 @@ export function* propertyAxioms(): Iterable<rdfjs.Quad> {
     yield DataFactory.quad(owl.differentFrom, rdf.type, owl.SymmetricProperty);
 }
 
-function walkRdfList(listHeadIri: string, index: QuadIndex): rdfjs.Quad_Object[] {
-    const firstNodes = index.getObjects(RDF.first, listHeadIri);
+/**
+ * Finds the object term with the given key among the objects a subject has for a property.
+ *
+ * @param index The index to search.
+ * @param propertyIri The property IRI.
+ * @param subject A subject that has the object for the property.
+ * @param objectKey The key of the object.
+ * @returns The object term.
+ */
+function findObjectTerm(index: QuadIndex, propertyIri: string, subject: rdfjs.Term, objectKey: string): rdfjs.Quad_Object {
+    const objects = index.getObjects(propertyIri, QuadIndex.getTermKey(subject));
+
+    return [...objects].find(object => QuadIndex.getTermKey(object) === objectKey)!;
+}
+
+function walkRdfList(listHeadKey: string, index: QuadIndex): rdfjs.Quad_Object[] {
+    const firstNodes = index.getObjects(RDF.first, listHeadKey);
 
     if (firstNodes.size === 0) return [];
 
     const [first] = firstNodes;
-    const restNodes = index.getObjects(RDF.rest, listHeadIri);
+    const restNodes = index.getObjects(RDF.rest, listHeadKey);
 
     if (restNodes.size === 0) return [first];
 
     const [rest] = restNodes;
 
-    if (rest.value === RDF.nil) return [first];
+    if (QuadIndex.getTermKey(rest) === RDF.nil) return [first];
 
-    return [first, ...walkRdfList(rest.value, index)];
+    return [first, ...walkRdfList(QuadIndex.getTermKey(rest), index)];
 }
 
 function* followPropertyChainWithPath(
-    currentIri: string,
+    current: rdfjs.Quad_Subject,
     chainPropertyIris: string[],
     step: number,
     index: QuadIndex,
     path: rdfjs.Quad[] = [],
-): Iterable<{ endIri: string; path: rdfjs.Quad[] }> {
+): Iterable<{ end: rdfjs.Quad_Object; path: rdfjs.Quad[] }> {
+    const stepProperty = namedNode(chainPropertyIris[step]);
+    const nextNodes = index.getObjects(chainPropertyIris[step], QuadIndex.getTermKey(current));
+
     if (step === chainPropertyIris.length - 1) {
         // Last step: yield each reachable end node with full chain evidence.
-        for (const end of index.getObjects(chainPropertyIris[step], currentIri)) {
+        for (const end of nextNodes) {
             yield {
-                endIri: end.value,
-                path: [...path, makeTriple(namedNode(currentIri), namedNode(chainPropertyIris[step]), end)],
+                end,
+                path: [...path, makeTriple(current, stepProperty, end)],
             };
         }
 
         return;
     }
 
-    for (const next of index.getObjects(chainPropertyIris[step], currentIri)) {
+    for (const next of nextNodes) {
         yield* followPropertyChainWithPath(
-            next.value,
+            next as rdfjs.Quad_Subject,
             chainPropertyIris,
             step + 1,
             index,
-            [...path, makeTriple(namedNode(currentIri), namedNode(chainPropertyIris[step]), next)],
+            [...path, makeTriple(current, stepProperty, next)],
         );
     }
 }
 
-function allKeyValuesMatch(firstInstanceIri: string, secondInstanceIri: string, keyPropertyIris: string[], index: QuadIndex): boolean {
+function allKeyValuesMatch(firstInstanceKey: string, secondInstanceKey: string, keyPropertyIris: string[], index: QuadIndex): boolean {
     for (const keyPropertyIri of keyPropertyIris) {
-        const firstValues  = index.getObjects(keyPropertyIri, firstInstanceIri);
-        const secondValues = index.getObjects(keyPropertyIri, secondInstanceIri);
+        const firstValues  = index.getObjects(keyPropertyIri, firstInstanceKey);
+        const secondValues = index.getObjects(keyPropertyIri, secondInstanceKey);
 
         if (firstValues.size === 0 || secondValues.size === 0) return false;
 
@@ -664,7 +690,7 @@ function allKeyValuesMatch(firstInstanceIri: string, secondInstanceIri: string, 
 
         for (const firstValue of firstValues) {
             for (const secondValue of secondValues) {
-                if (firstValue.value === secondValue.value) {
+                if (firstValue.equals(secondValue)) {
                     matched = true;
                     break;
                 }

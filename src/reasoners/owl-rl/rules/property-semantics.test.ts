@@ -667,28 +667,30 @@ describe('prp coverage edge cases', () => {
         expect(hasTriple(result, x.value, owlSameAs.value, y.value)).toBe(false);
     });
 
-    it('prp-fp: two objects with same value but different termType → no sameAs (equal values guard)', () => {
-        // Covers arr[i].value !== arr[j].value ELSE branch for prp-fp
+    it('prp-fp: an IRI and a blank node with the same value are distinct objects → sameAs', () => {
         const sv = 'sameval';
         // Use propertyJoin directly so eq-ref (now on by default) does not produce the reflexive sameAs.
         const index = new QuadIndex();
         index.add(quad(p, rdfType, owlFunctional, g));
         index.add(quad(x, p, namedNode(sv), g));
         index.add(quad(x, p, DataFactory.blankNode(sv), g));
-        const results = [...propertyJoin(index)];
-        expect(results.some(r => r.rule === 'prp-fp')).toBe(false);
+        const sameAsResults = [...propertyJoin(index)].filter(r => r.rule === 'prp-fp');
+        expect(sameAsResults).toHaveLength(1);
+        expect(sameAsResults[0].quad.subject.termType).toBe('NamedNode');
+        expect(sameAsResults[0].quad.object.termType).toBe('BlankNode');
     });
 
-    it('prp-ifp: two subjects with same value but different termType → no sameAs (equal values guard)', () => {
-        // Covers arr[i].value !== arr[j].value ELSE branch for prp-ifp
+    it('prp-ifp: an IRI and a blank node with the same value are distinct subjects → sameAs', () => {
         const sv = 'sameval2';
         // Use propertyJoin directly so eq-ref (now on by default) does not produce the reflexive sameAs.
         const index = new QuadIndex();
         index.add(quad(p, rdfType, owlInvFunctional, g));
         index.add(quad(namedNode(sv), p, y, g));
         index.add(quad(DataFactory.blankNode(sv), p, y, g));
-        const results = [...propertyJoin(index)];
-        expect(results.some(r => r.rule === 'prp-ifp')).toBe(false);
+        const sameAsResults = [...propertyJoin(index)].filter(r => r.rule === 'prp-ifp');
+        expect(sameAsResults).toHaveLength(1);
+        expect(sameAsResults[0].quad.subject.termType).toBe('NamedNode');
+        expect(sameAsResults[0].quad.object.termType).toBe('BlankNode');
     });
 
     it('prp-trp: x p y, y p x → self-loop x p x guarded (z.value === xv branch)', () => {

@@ -47,9 +47,9 @@ function isReflexiveResource(term: rdfjs.Term): term is rdfjs.Quad_Subject {
  */
 export function* equalitySingleQuad(quad: rdfjs.Quad, index: QuadIndex, options?: EqualityOptions): Iterable<InferenceResult> {
     const { subject, predicate, object } = quad;
-    const subjectIri   = subject.value;
+    const subjectKey   = QuadIndex.getTermKey(subject);
     const predicateIri = predicate.value;
-    const objectIri    = object.value;
+    const objectKey    = QuadIndex.getTermKey(object);
 
     if (options?.includeReflexiveSameAs) {
         // eq-ref: for each term occurring in a triple, emit x owl:sameAs x.
@@ -66,15 +66,15 @@ export function* equalitySingleQuad(quad: rdfjs.Quad, index: QuadIndex, options?
         yield infer(makeTriple(object as rdfjs.Quad_Subject, owl.sameAs, subject), 'eq-sym', quad);
 
         // eq-diff1: x sameAs y, x differentFrom y (or y differentFrom x) → inconsistency
-        if (index.has(OWL.differentFrom, subjectIri, objectIri) || index.has(OWL.differentFrom, objectIri, subjectIri)) {
-            const diffTriple = index.has(OWL.differentFrom, subjectIri, objectIri)
+        if (index.has(OWL.differentFrom, subjectKey, objectKey) || index.has(OWL.differentFrom, objectKey, subjectKey)) {
+            const diffTriple = index.has(OWL.differentFrom, subjectKey, objectKey)
                 ? makeTriple(subject, namedNode(OWL.differentFrom), object)
                 : makeTriple(object as rdfjs.Quad_Subject, namedNode(OWL.differentFrom), subject as rdfjs.Quad_Object);
             yield infer(makeTriple(owl.Thing, rdfs.subClassOf, owl.Nothing), 'eq-diff1', quad, diffTriple);
         }
 
         // eq-rep-s: for each (x, p2, v) in the graph, emit (y, p2, v)
-        for (const [otherPredicateIri, objects] of index.bySP.get(subjectIri)!) {
+        for (const [otherPredicateIri, objects] of index.bySP.get(subjectKey)!) {
             const otherPredicate = namedNode(otherPredicateIri);
 
             for (const obj of objects) {
@@ -88,7 +88,7 @@ export function* equalitySingleQuad(quad: rdfjs.Quad, index: QuadIndex, options?
         }
 
         // eq-rep-o: for each (u, p2, x) in the graph, emit (u, p2, y)
-        for (const [otherPredicateIri, subjects] of index.byOP.get(subjectIri)!) {
+        for (const [otherPredicateIri, subjects] of index.byOP.get(subjectKey)!) {
             const otherPredicate = namedNode(otherPredicateIri);
 
             for (const subj of subjects) {
@@ -115,16 +115,18 @@ export function* equalitySingleQuad(quad: rdfjs.Quad, index: QuadIndex, options?
  */
 export function* equalityJoin(index: QuadIndex): Iterable<InferenceResult> {
     // eq-trans: x sameAs y, y sameAs z → x sameAs z
-    for (const [subjectIri, sameAsTargets] of index.byPS.get(OWL.sameAs) ?? []) {
+    for (const [subjectKey, sameAsTargets] of index.byPS.get(OWL.sameAs) ?? []) {
+        const subject = index.getSubjectTerm(subjectKey);
+
         for (const intermediate of sameAsTargets) {
-            const transitiveTargets = index.getObjects(OWL.sameAs, intermediate.value);
+            const transitiveTargets = index.getObjects(OWL.sameAs, QuadIndex.getTermKey(intermediate));
 
             for (const transitiveTarget of transitiveTargets) {
-                if (transitiveTarget.value !== subjectIri) {
+                if (QuadIndex.getTermKey(transitiveTarget) !== subjectKey) {
                     yield infer(
-                        makeTriple(namedNode(subjectIri), owl.sameAs, transitiveTarget),
+                        makeTriple(subject, owl.sameAs, transitiveTarget),
                         'eq-trans',
-                        makeTriple(namedNode(subjectIri), owl.sameAs, intermediate),
+                        makeTriple(subject, owl.sameAs, intermediate),
                         makeTriple(intermediate as rdfjs.Quad_Subject, owl.sameAs, transitiveTarget),
                     );
                 }
@@ -134,18 +136,20 @@ export function* equalityJoin(index: QuadIndex): Iterable<InferenceResult> {
 
     // eq-diff2/3: owl:AllDifferent with owl:members or owl:distinctMembers
     for (const listPredicate of [OWL.members, OWL.distinctMembers]) {
-        for (const [allDiffIri, listHeadNodes] of index.byPS.get(listPredicate) ?? []) {
+        for (const [allDiffKey, listHeadNodes] of index.byPS.get(listPredicate) ?? []) {
             for (const listHeadNode of listHeadNodes) {
-                const memberNodes = walkRdfList(listHeadNode.value, index);
+                const memberNodes = walkRdfList(QuadIndex.getTermKey(listHeadNode), index);
 
                 for (let i = 0; i < memberNodes.length; i++) {
                     for (let j = i + 1; j < memberNodes.length; j++) {
-                        const memberIriA = memberNodes[i].value;
-                        const memberIriB = memberNodes[j].value;
-                        const sameTriple = index.has(OWL.sameAs, memberIriA, memberIriB)
-                            ? makeTriple(namedNode(memberIriA), owl.sameAs, namedNode(memberIriB))
-                            : index.has(OWL.sameAs, memberIriB, memberIriA)
-                                ? makeTriple(namedNode(memberIriB), owl.sameAs, namedNode(memberIriA))
+                        const memberA = memberNodes[i] as rdfjs.Quad_Subject;
+                        const memberB = memberNodes[j] as rdfjs.Quad_Subject;
+                        const memberKeyA = QuadIndex.getTermKey(memberA);
+                        const memberKeyB = QuadIndex.getTermKey(memberB);
+                        const sameTriple = index.has(OWL.sameAs, memberKeyA, memberKeyB)
+                            ? makeTriple(memberA, owl.sameAs, memberB)
+                            : index.has(OWL.sameAs, memberKeyB, memberKeyA)
+                                ? makeTriple(memberB, owl.sameAs, memberA)
                                 : null;
 
                         if (sameTriple) {
@@ -153,7 +157,7 @@ export function* equalityJoin(index: QuadIndex): Iterable<InferenceResult> {
                             yield infer(
                                 makeTriple(owl.Thing, rdfs.subClassOf, owl.Nothing),
                                 rule,
-                                makeTriple(namedNode(allDiffIri), namedNode(listPredicate), listHeadNode),
+                                makeTriple(index.getSubjectTerm(allDiffKey), namedNode(listPredicate), listHeadNode),
                                 sameTriple,
                             );
                         }
@@ -164,16 +168,16 @@ export function* equalityJoin(index: QuadIndex): Iterable<InferenceResult> {
     }
 }
 
-function walkRdfList(listHeadIri: string, index: QuadIndex): rdfjs.Quad_Object[] {
-    const firstNodes = index.getObjects(RDF.first, listHeadIri);
+function walkRdfList(listHeadKey: string, index: QuadIndex): rdfjs.Quad_Object[] {
+    const firstNodes = index.getObjects(RDF.first, listHeadKey);
 
     if (firstNodes.size === 0) return [];
     const [first] = firstNodes;
-    const restNodes = index.getObjects(RDF.rest, listHeadIri);
+    const restNodes = index.getObjects(RDF.rest, listHeadKey);
 
     if (restNodes.size === 0) return [first];
     const [rest] = restNodes;
 
-    if (rest.value === RDF.nil) return [first];
-    return [first, ...walkRdfList(rest.value, index)];
+    if (QuadIndex.getTermKey(rest) === RDF.nil) return [first];
+    return [first, ...walkRdfList(QuadIndex.getTermKey(rest), index)];
 }
