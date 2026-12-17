@@ -330,4 +330,16 @@ describe('ReasonerBase provenance and reports', () => {
         expect(inferred).toHaveLength(1);
         expect(inferred[0].predicate.value).toBe(derivedPredicate.value);
     });
+
+    it('uses the default graph as target graph when there are no source graphs', () => {
+        const reasoner = new AxiomReasoner();
+        const dataset = makeDataset();
+        const target = createQuad(namedNode('urn:axiom-s'), namedNode('urn:axiom-p'), namedNode('urn:axiom-o'));
+
+        const reportResult = reasoner.getReportForQuad(dataset, [], target);
+        const report = reasoner.getReportForAllQuads(dataset, []);
+
+        expect(reportResult?.targetGraph.termType).toBe('DefaultGraph');
+        expect(report.consistent).toBe(true);
+    });
 });

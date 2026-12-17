@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { RdfStore } from 'rdf-stores';
 import DataFactory from '@rdfjs/data-model';
 import * as rdfjs from '@rdfjs/types';
-const { namedNode, quad } = DataFactory;
+const { namedNode, quad, literal } = DataFactory;
 import { OwlRlReasoner } from '../index.js';
 import { ReasonerBase } from '../reasoner-base.js';
 import { QuadIndex } from '../quad-index.js';
@@ -95,6 +95,61 @@ describe('OwlRlReasoner', () => {
 
         expect(hasSubjectEqRef).toBe(false);
         expect(hasObjectEqRef).toBe(false);
+    });
+
+    describe('datatype options', () => {
+        const integerType = 'http://www.w3.org/2001/XMLSchema#integer';
+        const differentFrom = 'http://www.w3.org/2002/07/owl#differentFrom';
+        const rdfType = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+
+        /**
+         * Infers from two integer-valued statements with the given options.
+         *
+         * @param options The reasoner options.
+         * @returns The inferred quads.
+         */
+        function inferFromIntegers(options: ConstructorParameters<typeof OwlRlReasoner>[0]): rdfjs.Quad[] {
+            const a = namedNode('https://example.org/A');
+            const p = namedNode('https://example.org/prop');
+            const store = makeStore(
+                quad(a, p, literal('1', namedNode(integerType)), sourceGraph),
+                quad(a, p, literal('2', namedNode(integerType)), sourceGraph),
+            );
+
+            return [...new OwlRlReasoner(options).infer(store, [sourceGraph])];
+        }
+
+        /**
+         * Returns whether any of the quads has the given predicate and a literal subject.
+         *
+         * @param inferred The quads to search.
+         * @param predicate The predicate IRI.
+         * @returns `true` if such a quad exists.
+         */
+        function hasLiteralStatement(inferred: rdfjs.Quad[], predicate: string): boolean {
+            return inferred.some(q => q.subject.termType === 'Literal' && q.predicate.value === predicate);
+        }
+
+        it('applies the datatype rules by default', () => {
+            const inferred = inferFromIntegers({});
+
+            expect(hasLiteralStatement(inferred, rdfType)).toBe(true);
+            expect(hasLiteralStatement(inferred, differentFrom)).toBe(true);
+        });
+
+        it('can disable the datatype joins with datatypeJoins: false', () => {
+            const inferred = inferFromIntegers({ datatypeJoins: false });
+
+            expect(hasLiteralStatement(inferred, rdfType)).toBe(true);
+            expect(hasLiteralStatement(inferred, differentFrom)).toBe(false);
+        });
+
+        it('can disable all datatype rules with datatypeValueSpace: false', () => {
+            const inferred = inferFromIntegers({ datatypeValueSpace: false });
+
+            expect(hasLiteralStatement(inferred, rdfType)).toBe(false);
+            expect(hasLiteralStatement(inferred, differentFrom)).toBe(false);
+        });
     });
 });
 

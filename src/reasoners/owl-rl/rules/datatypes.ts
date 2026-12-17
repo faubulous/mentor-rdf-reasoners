@@ -13,7 +13,7 @@ import DataFactory from '@rdfjs/data-model';
 import { QuadIndex } from '../../quad-index.js';
 import { infer, type InferenceResult } from '../../inference-result.js';
 import { RDF, owl, rdfs } from '../vocabulary.js';
-import { parseXsdValue, xsdValuesEqual, areTypesDisjoint } from '../utils/xsd-value.js';
+import { parseXsdValue, parsedValuesEqual, areTypesDisjoint, type XsdValue } from '../utils/xsd-value.js';
 
 const { namedNode } = DataFactory;
 
@@ -191,15 +191,15 @@ export function* datatypesJoin(index: QuadIndex): Iterable<InferenceResult> {
     // index.pairs(RDF.type) iterates all (subject, object) pairs for rdf:type.
     // When dt-type2 fires it stores the Literal as the subject; byST tracks the
     // actual term so pairs() returns the real Literal term, not a string.
+    // The index holds each (subject, rdf:type, object) once, so no pair repeats.
 
     interface TypedLiteral {
         literal:   rdfjs.Literal;
         dtUri:     string;
-        parsedKind: string;
+        parsed:    XsdValue;
     }
 
     const typedLiterals: TypedLiteral[] = [];
-    const seen = new Set<string>();  // dedup by "lexicalValue|datatypeUri"
 
     for (const [subject, typeObject] of index.pairs(RDF.type)) {
         const subjectTerm = subject as rdfjs.Term;
@@ -208,14 +208,11 @@ export function* datatypesJoin(index: QuadIndex): Iterable<InferenceResult> {
 
         const literal = subjectTerm as rdfjs.Literal;
         const dtUri   = typeObject.value;
-        const key     = `${literal.value}|${dtUri}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
 
         const parsed = parseXsdValue(literal);
         if (!parsed) continue;
 
-        typedLiterals.push({ literal, dtUri, parsedKind: parsed.kind });
+        typedLiterals.push({ literal, dtUri, parsed });
     }
 
     // Pairwise comparison: only compare literals with the same parsed kind
@@ -225,7 +222,7 @@ export function* datatypesJoin(index: QuadIndex): Iterable<InferenceResult> {
             const r1 = typedLiterals[i];
             const r2 = typedLiterals[j];
 
-            if (r1.parsedKind !== r2.parsedKind) continue;
+            if (r1.parsed.kind !== r2.parsed.kind) continue;
             // If the lexical forms are identical the literals are trivially equal —
             // no inference needed.
             if (r1.literal.value === r2.literal.value) continue;
@@ -236,9 +233,7 @@ export function* datatypesJoin(index: QuadIndex): Iterable<InferenceResult> {
             const typeTriple1 = makeTriple(lt1, namedNode(RDF.type), namedNode(r1.dtUri));
             const typeTriple2 = makeTriple(lt2, namedNode(RDF.type), namedNode(r2.dtUri));
 
-            const eq = xsdValuesEqual(r1.literal, r2.literal);
-
-            if (eq === true) {
+            if (parsedValuesEqual(r1.parsed, r2.parsed)) {
                 // dt-eq: same value → owl:sameAs
                 yield infer(
                     makeTriple(lt1, owl.sameAs, lt2 as unknown as rdfjs.Quad_Object),
@@ -246,7 +241,7 @@ export function* datatypesJoin(index: QuadIndex): Iterable<InferenceResult> {
                     typeTriple1,
                     typeTriple2,
                 );
-            } else if (eq === false) {
+            } else {
                 // dt-diff: different value in same family → owl:differentFrom
                 yield infer(
                     makeTriple(lt1, owl.differentFrom, lt2 as unknown as rdfjs.Quad_Object),
